@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
-import { HEALTH_LABELS, STATUS, adopt, config, isoOf, localIso, type DB } from '@labdeck/core'
-import { fresh, mat, observe, offline, onGrid, person, prometheus, vec } from '../../../packages/core/test/helpers.ts'
+import { HEALTH_LABELS, STATUS, adopt, isoOf, localIso, type DB } from '@labdeck/core'
+import { fresh, mat, observe, offline, person, prometheus, vec } from '../../../packages/core/test/helpers.ts'
 import { err, get, login, ok } from './client.ts'
 
 // --- metrics (fake Prometheus) ----------------------------------------------------------
@@ -188,33 +188,26 @@ test('users (CPU / RAM / GPU per user)', async () => {
     ['(1 - rate(node_cpu_seconds_total', [vec(52.3, { instance: 'gpu01' }), vec(20, { instance: 'cpu01' })]],
     ['node_memory_Mem(Total|Available)_bytes|lab_user_', series],
   ]
-  let calls = prometheus(answers)
-  const d = ok(await get('/api/metrics/users'))
-  expect(d.updated_at.endsWith('+08:00')).toBe(true)
-  expect(d.hosts.map((h: any) => h.host)).toEqual(['cpu01', 'gpu01', 'gpu02', 'gpu03'])
+  const calls = prometheus(answers)
+  const host = async (name: string) => ok(await get(`/api/metrics/hosts/${name}/users`))
   const none = { cpu_cores: null, mem_bytes: null, processes: null }
   const r = (user: string, cores: number | null, mem: number, n: number, gpus = 0, gmem = 0) =>
     ({ user, cpu_cores: cores, mem_bytes: mem, processes: n, gpu_count: gpus, gpu_mem_bytes: gmem })
-  const gpu01 = d.hosts[1]
   // heaviest first by the larger share: bob 40/64 CPU > alice 150/256 RAM > root > system > carol (GPU only)
-  expect(gpu01).toEqual({ host: 'gpu01', group: 'gpu', up: true, cpu_count: 64, cpu_used_cores: 52.3, mem_total_bytes: 256 * GiB,
+  expect(await host('gpu01')).toEqual({ host: 'gpu01', group: 'gpu', up: true, cpu_count: 64, cpu_used_cores: 52.3, mem_total_bytes: 256 * GiB,
     mem_used_bytes: 156 * GiB, users: [r('bob', 40, 10 * GiB, 3), r('alice', 12.5, 150 * GiB, 42, 2, 6e9), r('root', 0.3, 2 * GiB, 150),
       r('system', 0.1, GiB, 210), { user: 'carol', ...none, gpu_count: 1, gpu_mem_bytes: 5e9 }] })
-  expect(d.hosts[0]).toEqual({ host: 'cpu01', group: 'cpu', up: true, cpu_count: 32, cpu_used_cores: 20, mem_total_bytes: 64 * GiB,
+  expect(calls.length).toBe(3)
+  expect(calls.every((c) => c.url.endsWith('/api/v1/query') && c.query.includes('job="node",instance="gpu01"'))).toBe(true)
+  expect(calls[2].query).toContain('[2m]')
+  expect(await host('cpu01')).toEqual({ host: 'cpu01', group: 'cpu', up: true, cpu_count: 32, cpu_used_cores: 20, mem_total_bytes: 64 * GiB,
     mem_used_bytes: null, users: [r('dave', null, GiB, 1)] })
   const empty = { cpu_count: null, cpu_used_cores: null, mem_total_bytes: null, mem_used_bytes: null, users: [] }
-  expect(d.hosts.slice(2)).toEqual([{ host: 'gpu02', group: 'gpu', up: null, ...empty }, { host: 'gpu03', group: 'legacy', up: false, ...empty }])
-  expect(calls.length).toBe(3)
-  expect(calls.every((c) => c.url.endsWith('/api/v1/query') && !c.query.includes('instance='))).toBe(true)
-  expect(calls[2].query).toContain('[2m]')
-
-  calls = prometheus(answers) // one host: the same row, queries narrowed to its instance
-  expect(ok(await get('/api/metrics/hosts/gpu01/users'))).toEqual(gpu01)
-  expect(ok(await get('/api/metrics/hosts/gpu02/users'))).toEqual({ host: 'gpu02', group: 'gpu', up: null, ...empty })
-  expect(calls.length).toBe(6)
-  expect(calls.every((c) => c.query.includes('job="node",instance="gpu0'))).toBe(true)
+  expect(await host('gpu02')).toEqual({ host: 'gpu02', group: 'gpu', up: null, ...empty })
+  expect(await host('gpu03')).toEqual({ host: 'gpu03', group: 'legacy', up: false, ...empty })
+  expect(calls.length).toBe(12)
   err(await get('/api/metrics/hosts/nope/users'), 404)
-  expect(calls.length).toBe(6)
+  expect(calls.length).toBe(12)
 })
 
 test('GPU monthly report', async () => {
@@ -252,89 +245,12 @@ test('GPU monthly report', async () => {
   expect(Math.abs(calls[calls.length - 1].time - Date.now() / 1000)).toBeLessThan(60)
 })
 
-test('fleet', async () => {
-  const con = fresh()
-  con.tx(() => con.run("UPDATE hosts SET monitored=1 WHERE name IN ('gpu01', 'gpu03')")) // gpu02: in the DB, not monitored
-  login(person(con, 'mem'))
-  const n = 361
-  const step = 60 // 6h
-  const s = (values: (number | string | null)[], inst: string) => onGrid(6 * 3600, step, values, { instance: inst })
-  const gpu01Gpus = Array.from({ length: n }, (_, i) => (i >= 100 && i < 110 ? null : 4)) // offline for 10 minutes: a gap, not zero
-  const calls = prometheus([
-    ['count by (instance) (lab_gpu_utilization_percent', [s(gpu01Gpus, 'gpu01'), s(Array(10).fill(2), 'gpu03'), s(Array(n).fill(3), 'gpu02'),
-      s(Array(n).fill(8), 'old01')]],
-    ['count by (instance) ((lab_gpu_utilization_percent', [s([...Array(200).fill(null), ...Array(161).fill(1)], 'gpu01')]],
-    ['sum by (instance) (lab_gpu_utilization_percent', [s(Array(n).fill(200.0), 'gpu01'), s(Array(10).fill(100.0), 'gpu03'),
-      s(Array(n).fill(800.0), 'old01')]],
-    ['sum by (instance) (1 - rate(node_cpu', [s(Array(n).fill(16.0), 'gpu01'), s(Array(n).fill('NaN'), 'gpu03')]],
-    ['count by (instance) (node_cpu', [s(Array(n).fill(64), 'gpu01'), s(Array(n).fill(32), 'gpu03')]],
-    ['max by (instance) (up{', [vec(1, { instance: 'gpu01' }), vec(0, { instance: 'gpu03' }), vec(1, { instance: 'gpu02' })]],
-  ])
-  const d = ok(await get('/api/metrics/fleet?range=6h'))
-  expect([d.range, d.step, d.end - d.start]).toEqual(['6h', 60, 6 * 3600])
-  expect(d.gpus_busy.length).toBe(n)
-  expect(d.gpus_idle.length).toBe(n)
-  // gpu02 (not monitored) and old01 (not in the DB) never count; no idle series = 0 idle
-  expect([d.gpus_busy[0], d.gpus_idle[0], d.gpus_busy[50], d.gpus_idle[50]]).toEqual([6, 0, 4, 0])
-  expect([d.gpus_busy[105], d.gpus_idle[105]]).toEqual([null, null])
-  expect([d.gpus_busy[250], d.gpus_idle[250]]).toEqual([3, 1])
-  const [gpu, legacy] = d.groups
-  expect([gpu.group, gpu.hosts_total, gpu.hosts_up]).toEqual(['gpu', 2, 1])
-  expect([gpu.gpu_util[0], gpu.gpu_util[105], gpu.cpu_pct[0]]).toEqual([50, null, 25])
-  expect([legacy.group, legacy.hosts_total, legacy.hosts_up]).toEqual(['legacy', 1, 0])
-  expect(legacy.gpu_util.slice(0, 11)).toEqual([...Array(10).fill(50), null])
-  expect(new Set(legacy.cpu_pct)).toEqual(new Set([null]))
-  expect(calls.length).toBe(6)
-  expect(calls.some((c) => c.query.includes('instance='))).toBe(false)
-  expect(calls.map((c) => c.step)).toEqual([60, 60, 60, 60, 60, undefined])
-  expect(calls[3].query).toContain('[120s]')
-  expect(calls[1].query).toContain('and on (instance, uuid) (lab_gpu_memory_used_bytes{job="node"} < 1073741824)')
-})
-
-test('history sparklines', async () => {
-  const con = fresh()
-  con.tx(() => con.run("UPDATE hosts SET monitored=1 WHERE name IN ('gpu01', 'gpu03')"))
-  login(person(con, 'mem'))
-  const util = [...Array(30).fill(97.04), ...Array(5).fill(null), 'NaN', ...Array(25).fill(3)] // a gap and a NaN: both null
-  let calls = prometheus([['max by (instance, uuid)', [onGrid(3600, 60, util, { instance: 'gpu01', uuid: 'GPU-a' }),
-    onGrid(3600, 60, Array(61).fill(1), { instance: 'gpu02', uuid: 'GPU-z' }), // not monitored
-    onGrid(3600, 60, Array(61).fill(1), { instance: 'gpu01' })]]]) // no uuid: dropped
-  let d = ok(await get('/api/metrics/history/gpus'))
-  expect([d.range, d.step, d.end - d.start]).toEqual(['1h', 60, 3600])
-  expect(d.hosts).toEqual({ gpu01: { 'GPU-a': [...Array(30).fill(97), ...Array(6).fill(null), ...Array(25).fill(3)] } })
-  expect(calls.length).toBe(1)
-  expect(calls[0].url.endsWith('/query_range')).toBe(true)
-  expect(calls[0].step).toBe(60)
-
-  calls = prometheus([
-    ['node_cpu_seconds_total', [onGrid(21600, 300, Array(73).fill(12.345), { instance: 'gpu01' }),
-      onGrid(21600, 300, [...Array(72).fill(null), 80], { instance: 'gpu03' }), onGrid(21600, 300, Array(73).fill(5), { instance: 'old01' })]],
-    ['avg by (instance) (lab_gpu_utilization_percent', [onGrid(21600, 300, Array(73).fill(55), { instance: 'gpu01' })]],
-  ])
-  d = ok(await get('/api/metrics/history/hosts'))
-  expect([d.range, d.step]).toEqual(['6h', 300])
-  expect(d.hosts).toEqual({ gpu01: { cpu_pct: Array(73).fill(12.3), gpu_util: Array(73).fill(55) },
-    gpu03: { cpu_pct: [...Array(72).fill(null), 80], gpu_util: null } })
-  expect(calls.length).toBe(2)
-  expect(calls[0].query).toContain('[600s]')
-  expect(calls.some((c) => c.query.includes('instance='))).toBe(false)
-  calls = prometheus()
-  expect(ok(await get('/api/metrics/history/hosts?range=24h')).step).toBe(900)
-  expect(ok(await get('/api/metrics/history/gpus?range=6h')).hosts).toEqual({})
-  const k = calls.length
-  for (const url of ['/api/metrics/history/gpus?range=7d', '/api/metrics/history/hosts?range=1m', '/api/metrics/fleet?range=2h',
-    '/api/metrics/fleet?range=6h"}or{x="']) {
-    err(await get(url), 400, 'range')
-  }
-  expect(calls.length).toBe(k)
-})
-
-test('filesystems and the du trend', async () => {
+test('filesystems', async () => {
   const con = fresh()
   con.tx(() => con.run("UPDATE hosts SET monitored=1 WHERE name IN ('gpu01', 'gpu03')"))
   login(person(con, 'mem'))
   const fs = (v: number | string, inst: string, dev: string, mount: string) => vec(v, { instance: inst, device: dev, mountpoint: mount })
-  let calls = prometheus([
+  const calls = prometheus([
     ['node_filesystem_size_bytes', [fs(100, 'gpu01', '/dev/sda1', '/'), fs(1000, 'gpu01', '/dev/sdb1', '/srv/home2'),
       fs(1000, 'gpu01', '/dev/sdb1', '/home'), fs('NaN', 'gpu01', '/dev/sdc1', '/data0'), fs(50, 'old01', '/dev/sda1', '/')]],
     ['node_filesystem_free_bytes', [fs(40, 'gpu01', '/dev/sda1', '/'), fs(900, 'gpu01', '/dev/sdb1', '/srv/home2'),
@@ -342,7 +258,7 @@ test('filesystems and the du trend', async () => {
     ['node_filesystem_avail_bytes', [fs(35, 'gpu01', '/dev/sda1', '/'), fs(850, 'gpu01', '/dev/sdb1', '/srv/home2'),
       fs(850, 'gpu01', '/dev/sdb1', '/home'), fs(1, 'gpu01', '/dev/sdc1', '/data0')]],
   ])
-  let d = ok(await get('/api/metrics/disk/filesystems'))
+  const d = ok(await get('/api/metrics/disk/filesystems'))
   // the bind mount of /home is listed once; a filesystem without a size is left out; gpu03 has no data yet
   expect(d).toEqual({ hosts: [{ host: 'gpu01', group: 'gpu', filesystems: [
     { mountpoint: '/', device: '/dev/sda1', size_bytes: 100, used_bytes: 60, avail_bytes: 35 },
@@ -350,29 +266,6 @@ test('filesystems and the du trend', async () => {
   { host: 'gpu03', group: 'legacy', filesystems: [] }] })
   expect(calls.length).toBe(3)
   expect(calls.every((c) => c.query.includes('fstype!~"tmpfs|') && !c.query.includes('instance='))).toBe(true)
-
-  const day = 86400
-  const du = (values: (number | null)[], inst: string, owner: string) => onGrid(7 * day, day, values, { instance: inst, owner })
-  calls = prometheus([['lab_user_disk_bytes', [du([100, null, 102, 103, 104, 105, 106, 107], 'gpu01', 'alice'),
-    du([...Array(7).fill(null), 50], 'gpu03', 'alice'), du([...Array(7).fill(null), 500], 'gpu01', 'bob'), // one point: first scan last night
-    du(Array(8).fill(1), 'gpu01', 'dave'), du(Array(8).fill(9e9), 'gpu02', 'carol')]]]) // gpu02 is not monitored
-  const top = config.trendTop
-  config.trendTop = 2
-  try {
-    d = ok(await get('/api/metrics/disk/trend?days=7'))
-  } finally {
-    config.trendTop = top
-  }
-  expect([d.days, d.step, d.end - d.start]).toEqual([7, day, 7 * day])
-  expect(d.owners).toEqual([{ owner: 'bob', bytes: [...Array(7).fill(null), 500] }, { owner: 'alice', bytes: [100, null, 102, 103, 104, 105, 106, 157] }])
-  expect(calls.length).toBe(1)
-  expect(calls[0].query).toContain('last_over_time(lab_user_disk_bytes{')
-  expect(calls[0].query).toContain('[2d]')
-  calls = prometheus()
-  expect(ok(await get('/api/metrics/disk/trend')).days).toBe(30)
-  expect(calls[0].step).toBe(day)
-  for (const bad of ['6', '91', 'x', '1e3']) err(await get(`/api/metrics/disk/trend?days=${bad}`), 400)
-  expect(calls.length).toBe(1)
 })
 
 test('Prometheus down', async () => {
@@ -385,8 +278,7 @@ test('Prometheus down', async () => {
     const s = ok(await get('/api/summary'))
     expect([s.metrics_ok, s.hosts_up, s.gpus_idle, s.hosts_total]).toEqual([false, null, null, 3])
     for (const url of ['/api/metrics/gpus', '/api/metrics/disk', '/api/metrics/hosts/gpu01', '/api/metrics/gpu-monthly',
-      '/api/metrics/gpu-monthly.csv', '/api/me/usage', '/api/metrics/users', '/api/metrics/hosts/gpu01/users', '/api/metrics/fleet',
-      '/api/metrics/history/gpus', '/api/metrics/history/hosts', '/api/metrics/disk/filesystems', '/api/metrics/disk/trend']) {
+      '/api/metrics/gpu-monthly.csv', '/api/me/usage', '/api/metrics/hosts/gpu01/users', '/api/metrics/disk/filesystems']) {
       expect(ok(await get(url), 502), url).toEqual({ error: '監控資料暫時無法取得' })
     }
     expect(calls.length).toBeGreaterThan(0)

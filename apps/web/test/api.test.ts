@@ -100,8 +100,6 @@ test('permission matrix', async () => {
     ['GET', '/api/hosts', undefined, [401, 403, 403, 200, 200]], // member
     ['GET', '/api/hosts/gpu01', undefined, [401, 403, 403, 200, 200]],
     ['GET', '/api/metrics/gpu-monthly?month=bad', undefined, [401, 403, 403, 400, 400]],
-    ['GET', '/api/metrics/fleet?range=bad', undefined, [401, 403, 403, 400, 400]],
-    ['GET', '/api/metrics/disk/trend?days=1', undefined, [401, 403, 403, 400, 400]],
     ['POST', '/api/me/keys', { pubkey: 'x' }, [401, 403, 403, 400, 400]],
     ['GET', '/api/guide', undefined, [401, 200, 200, 200, 200]],
     ['GET', '/api/calendar', undefined, [401, 403, 403, 200, 200]],

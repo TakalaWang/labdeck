@@ -1,7 +1,7 @@
 import { config } from './config.ts'
 import { io } from './io.ts'
 import { iso, parseIso } from './time.ts'
-import { ValueErr, cmp, pyRound, roundHalfEven, sortBy } from './util.ts'
+import { ValueErr, pyRound, sortBy } from './util.ts'
 
 // Prometheus: fixed queries only, never PromQL from a request (api.md 監控資料).
 
@@ -32,7 +32,7 @@ export const PROMQL: Record<string, string> = {
     '{$h,__name__=~"up|lab_nvidia_smi_ok|lab_gpu_(info|pci_count|utilization_percent|memory_(used|total)_bytes|temperature_celsius|power_watts|process_memory_bytes)"}',
   disk: '{$h,__name__=~"lab_user_disk_bytes|lab_du_success_timestamp_seconds"}',
   usage: '{$h,__name__=~"lab_user_(disk_bytes|cpu_cores|memory_bytes|processes)|lab_gpu_process_memory_bytes"}',
-  // /api/metrics/users: raw series, plus each host's own CPU count and busy cores (not the sum of its users)
+  // user load (/api/metrics/hosts/{name}/users): raw series, plus each host's own CPU count and busy cores (not the sum of its users)
   users: '{$h,__name__=~"up|node_memory_Mem(Total|Available)_bytes|lab_user_(cpu_cores|memory_bytes|processes)|lab_gpu_process_memory_bytes"}',
   'users.cpu_count': 'count by (instance) (node_cpu_seconds_total{$h,mode="idle"})',
   'users.cpu_busy': 'sum by (instance) (1 - rate(node_cpu_seconds_total{$h,mode="idle"}[$w]))',
@@ -46,21 +46,10 @@ export const PROMQL: Record<string, string> = {
   'health.fs_days':
     'min by (instance, mountpoint) (predict_linear(node_filesystem_avail_bytes{$h,$fs}[6h], 0) / (predict_linear(node_filesystem_avail_bytes{$h,$fs}[6h], 0) - predict_linear(node_filesystem_avail_bytes{$h,$fs}[6h], 86400)) > 0)',
   'health.raw': '{$h,__name__=~"lab_smart_healthy|lab_gpu_pci_count|lab_gpu_smi_count|lab_nvidia_smi_ok|node_textfile_mtime_seconds"}',
-  // History charts: range queries over every instance at once, split by DB host here
-  'fleet.gpus': 'count by (instance) (lab_gpu_utilization_percent{$h})',
-  'fleet.gpus_idle':
-    'count by (instance) ((lab_gpu_utilization_percent{$h} < 5) and on (instance, uuid) (lab_gpu_memory_used_bytes{$h} < 1073741824))',
-  'fleet.gpu_util_sum': 'sum by (instance) (lab_gpu_utilization_percent{$h})',
-  'fleet.cpu_busy': 'sum by (instance) (1 - rate(node_cpu_seconds_total{$h,mode="idle"}[$w]))',
-  'fleet.cpu_count': 'count by (instance) (node_cpu_seconds_total{$h,mode="idle"})',
-  'history.gpu_util': 'max by (instance, uuid) (lab_gpu_utilization_percent{$h})',
-  'history.cpu_pct': '100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{$h,mode="idle"}[$w])))',
-  'history.gpu_util_avg': 'avg by (instance) (lab_gpu_utilization_percent{$h})',
-  // /api/metrics/disk/filesystems (instant) and the du trend (the last value within 2 days bridges a missed night)
+  // /api/metrics/disk/filesystems (instant)
   'fs.size': 'max by (instance, device, mountpoint) (node_filesystem_size_bytes{$h,$fs})',
   'fs.free': 'max by (instance, device, mountpoint) (node_filesystem_free_bytes{$h,$fs})',
   'fs.avail': 'max by (instance, device, mountpoint) (node_filesystem_avail_bytes{$h,$fs})',
-  'disk.trend': 'sum by (instance, owner) (last_over_time(lab_user_disk_bytes{$h}[2d]))',
 }
 
 export const STATUS = ['up', 'cpu_pct', 'mem_pct', 'root_pct', 'gpu_util_avg', 'net_rx_bps', 'net_tx_bps'] as const
@@ -72,8 +61,6 @@ export const CHARTS: Record<string, string | null> = {
 export const RANGES: Record<string, [number, number]> = {
   '1h': [3600, 15], '6h': [6 * 3600, 60], '24h': [86400, 300], '7d': [7 * 86400, 1800], '30d': [30 * 86400, 7200],
 }
-/** sparklines: 61–97 points */
-export const SPARK_RANGES: Record<string, [number, number]> = { '1h': [3600, 60], '6h': [6 * 3600, 300], '24h': [86400, 900] }
 const GPU_FIELDS: Record<string, string> = {
   lab_gpu_utilization_percent: 'util_pct', lab_gpu_memory_used_bytes: 'mem_used_bytes',
   lab_gpu_memory_total_bytes: 'mem_total_bytes', lab_gpu_temperature_celsius: 'temp_c', lab_gpu_power_watts: 'power_w',
@@ -258,120 +245,6 @@ export async function diskUsage() {
   }
 }
 
-// --- history charts: series aligned to one time grid ([v | null] at start + i·step) --------
-
-export type Grid = { step: number; start: number; end: number }
-
-export function grid(secs: number, step: number): Grid {
-  const end = nowSec()
-  return { step, start: end - secs, end }
-}
-
-const gridLen = (g: Grid) => Math.floor((g.end - g.start) / g.step) + 1
-
-/** One range query over every instance → {label value(s) (joined by \u0000): [v | null] on g's grid}. */
-export async function aligned(g: Grid, key: string, by: string[] = ['instance'], vars: Record<string, string> = {}) {
-  const n = gridLen(g)
-  const out = new Map<string | undefined, (number | null)[]>()
-  for (const [labels, pts] of await prom(promql(key, null, vars), { start: g.start, end: g.end, step: g.step })) {
-    const k = by.length > 1 ? JSON.stringify(by.map((b) => labels[b] ?? null)) : labels[by[0]]
-    if (!out.has(k)) out.set(k, Array<number | null>(n).fill(null))
-    const row = out.get(k)!
-    for (const [t, v] of pts) {
-      const i = roundHalfEven((t - g.start) / g.step)
-      if (i >= 0 && i < n && v !== null) row[i] = v
-    }
-  }
-  return out
-}
-
-const r1 = (vals: (number | null)[]) => vals.map((v) => (v === null ? null : pyRound(v, 1)))
-
-/**
- * /api/metrics/fleet for DB hosts [[name, group, monitored]]: GPUs in use / idle over time (idle as on the board)
- * and per group the average GPU utilization (over its GPUs), CPU utilization (over its cores) and hosts up now.
- */
-export async function fleet(hosts: [string, string, boolean][], rng: string) {
-  const [secs, step] = RANGES[rng]
-  const g = grid(secs, step)
-  const w = `${Math.max(60, 2 * step)}s`
-  const [gpus, idle, util, busy, cores] = await Promise.all(
-    ['fleet.gpus', 'fleet.gpus_idle', 'fleet.gpu_util_sum', 'fleet.cpu_busy', 'fleet.cpu_count'].map((k) => aligned(g, k, ['instance'], { w })),
-  )
-  const up = new Map((await prom(promql('status.up'))).map(([labels, v]) => [labels.instance, v === 1]))
-  const n = gridLen(g)
-
-  const ratio = (num: typeof gpus, den: typeof gpus, members: string[], scale = 1) => {
-    const out: (number | null)[] = []
-    for (let i = 0; i < n; i++) {
-      const pairs = members
-        .filter((h) => num.has(h) && den.has(h) && num.get(h)![i] !== null && den.get(h)![i])
-        .map((h) => [num.get(h)![i]!, den.get(h)![i]!] as const)
-      out.push(pairs.length ? (scale * pairs.reduce((s, [a]) => s + a, 0)) / pairs.reduce((s, [, b]) => s + b, 0) : null)
-    }
-    return r1(out)
-  }
-
-  const live = hosts.filter(([, , m]) => m).map(([h]) => h)
-  const total: (number | null)[] = []
-  const free: (number | null)[] = []
-  for (let i = 0; i < n; i++) {
-    const seen = live.filter((h) => gpus.has(h) && gpus.get(h)![i] !== null)
-    const idleI = seen.filter((h) => idle.has(h)).reduce((s, h) => s + (idle.get(h)![i] ?? 0), 0) // no idle series = 0 idle
-    total.push(seen.length ? Math.trunc(seen.reduce((s, h) => s + gpus.get(h)![i]!, 0)) : null)
-    free.push(seen.length ? Math.trunc(idleI) : null)
-  }
-  const groups = new Map<string, { group: string; hosts_total: number; hosts_up: number; members: string[] }>()
-  for (const [h, group, m] of hosts) {
-    if (!groups.has(group)) groups.set(group, { group, hosts_total: 0, hosts_up: 0, members: [] })
-    const grp = groups.get(group)!
-    grp.hosts_total += 1
-    if (m) {
-      grp.members.push(h)
-      grp.hosts_up += up.get(h) === true ? 1 : 0
-    }
-  }
-  const outGroups = [...groups.values()].map(({ members, ...grp }) => ({
-    ...grp,
-    gpu_util: ratio(util, gpus, members),
-    cpu_pct: ratio(busy, cores, members, 100),
-  }))
-  return {
-    range: rng,
-    ...g,
-    gpus_busy: total.map((t, i) => (t === null ? null : t - free[i]!)),
-    gpus_idle: free,
-    groups: outGroups.sort((a, b) => cmp(a.group, b.group)),
-  }
-}
-
-/** /api/metrics/history/gpus: every GPU's utilization on one grid, {host: {uuid: [v | null]}} for DB hosts. */
-export async function gpuHistory(hosts: Set<string>, rng: string) {
-  const [secs, step] = SPARK_RANGES[rng]
-  const g = grid(secs, step)
-  const out: Record<string, Record<string, (number | null)[]>> = {}
-  for (const [key, vals] of await aligned(g, 'history.gpu_util', ['instance', 'uuid'])) {
-    const [inst, uuid] = JSON.parse(key as string) as [string | null, string | null]
-    if (inst !== null && hosts.has(inst) && uuid) (out[inst] ??= {})[uuid] = r1(vals)
-  }
-  return { range: rng, ...g, hosts: out }
-}
-
-/** /api/metrics/history/hosts: CPU and average GPU utilization of every DB host; hosts without data are left out. */
-export async function hostHistory(hosts: string[], rng: string) {
-  const [secs, step] = SPARK_RANGES[rng]
-  const g = grid(secs, step)
-  const w = `${Math.max(60, 2 * step)}s`
-  const [cpu, gpu] = await Promise.all([aligned(g, 'history.cpu_pct', ['instance'], { w }), aligned(g, 'history.gpu_util_avg')])
-  const out: Record<string, unknown> = {}
-  for (const h of hosts) {
-    if (cpu.has(h) || gpu.has(h)) {
-      out[h] = { cpu_pct: cpu.has(h) ? r1(cpu.get(h)!) : null, gpu_util: gpu.has(h) ? r1(gpu.get(h)!) : null }
-    }
-  }
-  return { range: rng, ...g, hosts: out }
-}
-
 /**
  * /api/metrics/disk/filesystems for DB hosts [[name, group]]: size / used / available per real filesystem.
  * used = size − free (as df); a device mounted twice (bind mounts) is listed once, at its shortest mountpoint.
@@ -405,25 +278,6 @@ export async function filesystems(hosts: [string, string][]) {
   }
 }
 
-/** /api/metrics/disk/trend: daily du total per owner over DB hosts, the config.trendTop largest by their latest value. */
-export async function diskTrend(hosts: Set<string>, days: number) {
-  if (!(days >= 7 && days <= 90)) throw new ValueErr('days 需為 7–90')
-  const g = grid(days * 86400, 86400)
-  const totals = new Map<string, (number | null)[]>()
-  for (const [key, vals] of await aligned(g, 'disk.trend', ['instance', 'owner'])) {
-    const [inst, owner] = JSON.parse(key as string) as [string | null, string | null]
-    if (inst === null || !hosts.has(inst) || !owner) continue
-    if (!totals.has(owner)) totals.set(owner, Array<number | null>(vals.length).fill(null))
-    const row = totals.get(owner)!
-    vals.forEach((v, i) => {
-      if (v !== null) row[i] = (row[i] ?? 0) + v
-    })
-  }
-  const latest = (vals: (number | null)[]) => [...vals].reverse().find((v) => v !== null) ?? 0
-  const top = sortBy(totals, ([o, vals]) => [-latest(vals), o]).slice(0, config.trendTop)
-  return { days, ...g, owners: top.map(([owner, bytes]) => ({ owner, bytes })) }
-}
-
 /** [field, value] of a lab_user_* sample; process counts are whole numbers. */
 function userField(name: string, v: number | null): [string, number | null] {
   const field = USER_FIELDS[name]
@@ -431,7 +285,7 @@ function userField(name: string, v: number | null): [string, number | null] {
 }
 
 /**
- * /api/metrics/users hosts[] for [[name, group]]; `host` narrows the queries to that one instance.
+ * Per-host user load for [[name, group]] (/api/metrics/hosts/{name}/users, shutdown preview); `host` narrows the queries to that one instance.
  * Rows merge labdeck-agent procs (CPU, RSS, processes) with the GPU processes of the same user name; a user seen
  * only on a GPU has null CPU/RAM. Heaviest first: the larger of the CPU and RAM share of the host.
  */

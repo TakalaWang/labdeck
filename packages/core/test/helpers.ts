@@ -143,15 +143,6 @@ export function mat(points: [number, number | string][], labels: Record<string, 
   return { metric: labels, values: points.map(([t, v]) => [t, String(v)]) }
 }
 
-/** A range result on the grid the endpoint will ask for (start = now − secs); null = no sample there. */
-export function onGrid(secs: number, step: number, values: (number | string | null)[], labels: Record<string, string> = {}) {
-  const t0 = Math.floor(Date.now() / 1000) - secs
-  return mat(
-    values.flatMap((v, i) => (v === null ? [] : [[t0 + i * step, v] as [number, number | string]])),
-    labels,
-  )
-}
-
 /** Local datetime → ISO without offset, like Python datetime.isoformat(timespec="seconds"). */
 export function localIsoOf(d: Date): string {
   const p = (x: number) => String(x).padStart(2, '0')

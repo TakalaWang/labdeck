@@ -7,7 +7,6 @@ import type {
   AdoptGroup,
   Announcement,
   AuditPage,
-  DiskTrend,
   DiskUsage,
   FilesystemBoard,
   Gpu,
@@ -29,7 +28,6 @@ import type {
   Shutdown,
   SshKey,
   UserLoad,
-  Values,
 } from '@/lib/types'
 
 // ---- deterministic noise ----------------------------------------------------
@@ -366,12 +364,6 @@ export function hostMetrics(name: string, range: Range): HostMetrics {
   }
 }
 
-// ---- history charts (values on one grid, null = gap) -------------------------
-
-function grid(span: number, step: number) {
-  const end = Math.floor(now() / 1000)
-  return { step, start: end - span, end, n: Math.floor(span / step) + 1 }
-}
 const TiB = 1024 ** 4
 
 export function filesystems(): FilesystemBoard {
@@ -395,25 +387,6 @@ export function filesystems(): FilesystemBoard {
         return { host: h.name, group: h.group, filesystems: list }
       }),
   }
-}
-
-export function diskTrend(days: number): DiskTrend {
-  const g = grid(days * 86400, 86400)
-  const owners = [...USERS, 'olduser', 'root', 'dave', 'erin', 'frank', 'grace', 'heidi', 'ivan']
-  const out = owners.map((owner, k) => {
-    const base = (0.3 + 4 * hash(`${owner}base`)) * TiB
-    const growth = (hash(`${owner}grow`) - 0.25) * 0.04 * base // some shrink (cleanup)
-    const firstDay = owner === 'erin' ? g.n - 3 : owner === 'dave' ? g.n - 1 : 0 // new users: a short or one-point series
-    const bytes: Values = Array.from({ length: g.n }, (_, i) => {
-      if (i < firstDay) return null
-      if (k % 3 === 0 && i >= 10 && i < 12) return null // a host was down on those nights
-      return Math.round(base + growth * i + (i > g.n - 8 && owner === 'bob' ? 1.5 * TiB : 0))
-    })
-    return { owner, bytes }
-  })
-  const latest = (v: Values) => [...v].reverse().find((x) => x !== null) ?? 0
-  out.sort((a, b) => latest(b.bytes) - latest(a.bytes))
-  return { days, step: g.step, start: g.start, end: g.end, owners: out.slice(0, 10) }
 }
 
 // ---- disk / monthly -----------------------------------------------------

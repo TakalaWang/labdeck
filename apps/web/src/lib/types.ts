@@ -315,40 +315,6 @@ export interface DiskUsage {
   last_scan: { host: string; root: string; at: ISODateTime | null }[]
 }
 
-/** History charts: values on one grid, value i at `start + i·step` (epoch seconds); null = no sample (a gap). */
-export interface Grid {
-  step: number
-  start: number
-  end: number
-}
-export type Values = (number | null)[]
-
-export interface FleetGroup {
-  group: string
-  hosts_total: number
-  hosts_up: number
-  gpu_util: Values
-  cpu_pct: Values
-}
-
-export interface FleetHistory extends Grid {
-  range: Range
-  gpus_busy: Values
-  gpus_idle: Values
-  groups: FleetGroup[]
-}
-
-export interface GpuHistory extends Grid {
-  range: '1h' | '6h' | '24h'
-  /** host → GPU uuid → utilization % */
-  hosts: Record<string, Record<string, Values>>
-}
-
-export interface HostHistory extends Grid {
-  range: '1h' | '6h' | '24h'
-  hosts: Record<string, { cpu_pct: Values | null; gpu_util: Values | null }>
-}
-
 export interface Filesystem {
   mountpoint: string
   device: string
@@ -359,11 +325,6 @@ export interface Filesystem {
 
 export interface FilesystemBoard {
   hosts: { host: string; group: string; filesystems: Filesystem[] }[]
-}
-
-export interface DiskTrend extends Grid {
-  days: number
-  owners: { owner: string; bytes: Values }[]
 }
 
 export interface GpuMonthly {

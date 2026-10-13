@@ -59,12 +59,12 @@ test('host onboarding and account lifecycle via the API', async ({ browser }) =>
       .toBe('ok');
   });
 
-  await test.step('per-user CPU: a busy process of alice shows up in /api/metrics/users', async () => {
+  await test.step('per-user CPU: a busy process of alice shows up in /api/metrics/hosts/gpu01/users', async () => {
     // stdio to /dev/null: `docker compose exec` returns once nothing holds its output open
     gpu01('su', 'alice', '-c', 'timeout 300 sh -c "while :; do :; done" >/dev/null 2>&1 &');
     const alice = async () => {
-      const { hosts }: { hosts: any[] } = await api(admin, 'GET', '/api/metrics/users');
-      return hosts.find((h) => h.host === 'gpu01')?.users.find((u: any) => u.user === 'alice')?.cpu_cores ?? 0;
+      const { users }: { users: any[] } = await api(admin, 'GET', '/api/metrics/hosts/gpu01/users');
+      return users.find((u) => u.user === 'alice')?.cpu_cores ?? 0;
     };
     await expect.poll(alice, { timeout: 3 * 60_000, intervals: [5_000] }).toBeGreaterThan(0.5);
     const host = await api(admin, 'GET', '/api/metrics/hosts/gpu01/users');
@@ -150,30 +150,9 @@ test('host onboarding and account lifecycle via the API', async ({ browser }) =>
       .toBeGreaterThan(0);
   });
 
-  await test.step('history chart endpoints return aligned series for gpu01', async () => {
-    const len = (g: { start: number; end: number; step: number }) => (g.end - g.start) / g.step + 1;
-    const fleet = await api(admin, 'GET', '/api/metrics/fleet?range=1h');
-    expect(fleet).toMatchObject({ range: '1h', step: 15 });
-    expect(fleet.gpus_busy).toHaveLength(len(fleet));
-    expect(fleet.gpus_idle).toHaveLength(len(fleet));
-    const group = fleet.groups.find((g: any) => g.group === 'gpu');
-    expect(group).toMatchObject({ hosts_total: 1, hosts_up: 1 });
-    expect(group.cpu_pct).toHaveLength(len(fleet));
-    expect(group.cpu_pct.some((v: number | null) => v !== null)).toBe(true);
-    expect(group.gpu_util.every((v: number | null) => v === null)).toBe(true); // no nvidia-smi on the fake host
-
-    const hosts = await api(admin, 'GET', '/api/metrics/history/hosts?range=1h');
-    expect(hosts.step).toBe(60);
-    expect(hosts.hosts.gpu01.cpu_pct).toHaveLength(len(hosts));
-    expect(hosts.hosts.gpu01.gpu_util).toBeNull();
-    expect(await api(admin, 'GET', '/api/metrics/history/gpus')).toMatchObject({ range: '1h', step: 60, hosts: {} });
-
+  await test.step('filesystems list gpu01', async () => {
     const fs = await api(admin, 'GET', '/api/metrics/disk/filesystems');
     expect(fs.hosts).toEqual([{ host: 'gpu01', group: 'gpu', filesystems: expect.any(Array) }]);
-    const trend = await api(admin, 'GET', '/api/metrics/disk/trend?days=7');
-    expect(trend).toMatchObject({ days: 7, step: 86400, owners: expect.any(Array) });
-    for (const o of trend.owners) expect(o.bytes).toHaveLength(8);
-    expect((await admin.get('/api/metrics/fleet?range=2h')).status()).toBe(400);
   });
 
   await test.step('GPU board lists gpu01 without a working nvidia-smi', async () => {

@@ -104,8 +104,6 @@ export function loadConfig() {
     smtpUser,
     smtpPassword: env('SMTP_PASSWORD'),
     smtpFrom: env('SMTP_FROM', smtpUser),
-    /** Owners in /api/metrics/disk/trend. */
-    trendTop: 10,
   }
 }
 

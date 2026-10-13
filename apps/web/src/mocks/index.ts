@@ -207,7 +207,6 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
   if (p === '/api/metrics/disk') return metricsDown() ? err(502, '監控資料暫時無法取得') : ok(d.diskUsage())
   if (p.startsWith('/api/metrics/') && metricsDown()) return err(502, '監控資料暫時無法取得')
   if (p === '/api/metrics/disk/filesystems') return ok(d.filesystems())
-  if (p === '/api/metrics/disk/trend') return ok(d.diskTrend(Number(url.searchParams.get('days') ?? 30)))
   if (p === '/api/metrics/gpu-monthly') {
     if (metricsDown()) return err(502, '監控資料暫時無法取得')
     const t = new Date()

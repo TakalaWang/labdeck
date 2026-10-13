@@ -216,23 +216,20 @@ Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預�
 `up`／`nvidia_ok` 為 `null` = 尚無資料（尚未抓取）。`gpus` 只含有 `lab_gpu_info` 的卡（`name` 一定有值，缺名稱時為 `"未知 GPU"`）；
 `index` 取不到時為 `null`。
 
-`GET /api/metrics/users`（member）— 各主機誰在用 CPU、記憶體與 GPU
+`GET /api/metrics/hosts/{name}/users`（member）— 單台主機誰在用 CPU、記憶體與 GPU（查詢只限這台；找不到主機 `404`）
 ```json
-{"updated_at": "…",
- "hosts": [{"host": "gpu01", "group": "gpu", "up": true | false | null,
-            "cpu_count": 64, "cpu_used_cores": 27.5, "mem_total_bytes": 2.7e11, "mem_used_bytes": 1.2e11,
-            "users": [{"user": "alice", "cpu_cores": 12.3, "mem_bytes": 1.2e11, "processes": 42,
-                       "gpu_count": 2, "gpu_mem_bytes": 4.4e10}]}]}
+{"host": "gpu01", "group": "gpu", "up": true | false | null,
+ "cpu_count": 64, "cpu_used_cores": 27.5, "mem_total_bytes": 2.7e11, "mem_used_bytes": 1.2e11,
+ "users": [{"user": "alice", "cpu_cores": 12.3, "mem_bytes": 1.2e11, "processes": 42,
+            "gpu_count": 2, "gpu_mem_bytes": 4.4e10}]}
 ```
-列出所有 `monitored` 主機（含純 CPU 主機，順序同 GPU 看板）。主機欄位取自 node_exporter：`cpu_used_cores` = 最近 2 分鐘忙碌的核心數
+主機欄位取自 node_exporter：`cpu_used_cores` = 最近 2 分鐘忙碌的核心數
 （含 kernel 與已結束的程序，不一定等於各使用者加總），`mem_used_bytes` = MemTotal − MemAvailable；取不到時為 `null`。
 `users` 取自 labdeck-agent 的 `procs.prom`（每 30 秒取樣 5 秒）：`cpu_cores` 為取樣期間平均使用的核心數，`mem_bytes` 為各程序 RSS 加總
 （共用記憶體，例如 fork 出來的 worker，會重複計算，可能高於實際用量），UID < 1000 合為 `system`、`root` 另列；
 GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` = 不同的卡數）。只在 GPU 上看到的使用者 `cpu_cores`、`mem_bytes`、
 `processes` 為 `null`；主機還沒回報（未抓取、離線或監控尚未更新）時 `users` 為 `[]`。
 排序：CPU 佔比與記憶體佔比取較大者，由高到低，同分再依 GPU 卡數、名稱。
-
-`GET /api/metrics/hosts/{name}/users`（member）→ 單台主機，同上 `hosts[]` 的一筆（查詢只限這台；找不到主機 `404`）。
 
 `GET /api/metrics/hosts/{name}/gpu-hours`（member）→ `{"days": 30, "users": [{"user": "alice", "gpu_hours": 12.3}]}`
 （近 30 天、只限這台主機，算法同 GPU 月報；0 小時的不列，由多到少；找不到主機 `404`）。主機頁「使用者」的 GPU 欄位。
@@ -244,34 +241,6 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
  "last_scan": [{"host": "gpu01", "root": "/home", "at": "…"}]}
 ```
 
-### 歷史圖表（對齊的時間格）
-
-以下端點每組圖表各只打固定幾個 range query（不分主機），在後端依 DB 主機切開；只算 DB 內 `monitored` 的主機（不在 DB 的 instance 忽略）。
-序列一律對齊同一組時間格：`start`、`end`（epoch 秒）、`step`，第 i 個值的時間為 `start + i·step`，長度 `(end − start) / step + 1`；
-該時間沒有樣本（離線、尚未抓取、NaN）為 `null`（前端畫成斷點，不是 0）。百分比取到小數一位。`range`／`days` 不合法 `400`。
-
-`GET /api/metrics/fleet?range=24h`（member；`range` 同 `/api/metrics/hosts/{name}` 的 1h|6h|24h|7d|30d，step 亦同，預設 `24h`）— 首頁
-```json
-{"range": "24h", "step": 300, "start": 1790000000, "end": 1790086400,
- "gpus_busy": [97, 98, null, …], "gpus_idle": [37, 36, null, …],
- "groups": [{"group": "gpu", "hosts_total": 5, "hosts_up": 4, "gpu_util": [55.2, …], "cpu_pct": [31.0, …]}]}
-```
-`gpus_idle` 與看板同一規則（使用率 < 5% 且記憶體用量 < 1 GiB），`gpus_busy` = 有使用率序列的卡數 − 閒置數；該時間沒有任何主機回報時兩者皆 `null`。
-`groups`（依名稱排序）：`hosts_total` = DB 內該群組全部主機，`hosts_up` = 目前 `up` 的監控中主機；`gpu_util` = 該群組所有卡的平均使用率，
-`cpu_pct` = 忙碌核心數 ÷ 總核心數（依核心數加權）；沒有 GPU 的群組 `gpu_util` 全為 `null`。
-
-`GET /api/metrics/history/gpus?range=1h`（member；`range` 1h|6h|24h → step 60|300|900，預設 `1h`）— GPU 看板每張卡的 sparkline
-```json
-{"range": "1h", "step": 60, "start": …, "end": …, "hosts": {"gpu01": {"GPU-…": [97.0, null, …]}}}
-```
-以 `uuid` 對應 `/api/metrics/gpus` 的卡；沒有資料的主機或卡不出現。
-
-`GET /api/metrics/history/hosts?range=6h`（member；`range` 同上，預設 `6h`）— 主機列表每列的 sparkline
-```json
-{"range": "6h", "step": 300, "start": …, "end": …, "hosts": {"gpu01": {"cpu_pct": [43.1, …], "gpu_util": [55.0, …] | null}}}
-```
-`gpu_util` = 該主機 GPU 平均使用率，沒有 GPU 序列時為 `null`；完全沒有資料的主機不出現。
-
 `GET /api/metrics/disk/filesystems`（member）— 各主機實體檔案系統（fstype 排除規則同 `/api/metrics/hosts/{name}`）
 ```json
 {"hosts": [{"host": "gpu01", "group": "gpu",
@@ -279,13 +248,6 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 ```
 `used_bytes` = size − free（同 `df`；root 保留區塊不算可用，所以 used + avail 可能小於 size）。同一 device 掛在多處（bind mount）只列最短的掛載點。
 列出所有監控中主機（順序同 GPU 看板），沒有資料時 `filesystems: []`。
-
-`GET /api/metrics/disk/trend?days=30`（member；`days` 7–90，預設 30）— 各使用者磁碟用量趨勢（前 10 名）
-```json
-{"days": 30, "step": 86400, "start": …, "end": …, "owners": [{"owner": "alice", "bytes": [1.2e12, null, …]}]}
-```
-每天一點：各主機 `lab_user_disk_bytes` 2 天內的最後一個值（`last_over_time(…[2d])`，錯過一晚的掃描不會掉成 0）依 owner 加總；
-所有主機都沒有值的日子為 `null`（例如第一次掃描之前）。依最新一點由大到小取前 10 名。
 
 `GET /api/metrics/gpu-monthly?month=YYYY-MM`（member，預設本月，算到目前為止）— GPU 使用月報
 ```json
@@ -295,6 +257,8 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 ```
 計算：同一使用者在同一張卡上的多個 process 只算一次，每分鐘取樣（`count by (instance, uuid, user)` 的 1m subquery）。
 `GET /api/metrics/gpu-monthly.csv?month=` → CSV（user, host, gpu_hours；預設同上）。
+
+已移除（隨 UI 改版，現回 `404`）：`GET /api/metrics/users`、`/api/metrics/fleet`、`/api/metrics/history/gpus`、`/api/metrics/history/hosts`、`/api/metrics/disk/trend`；各主機的使用者改用 `/api/metrics/hosts/{name}/users`。
 
 ## 我的帳號
 
@@ -314,7 +278,7 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
   （「帳號建立中，完成後會在這裡顯示臨時密碼」），工作都失敗為 `failed`（「開通失敗，助教已收到通知」）；其餘 `null`。
 
 `GET /api/me/usage`（member）→ `{"gpu_processes": [{"host", "gpu", "pid", "comm", "mem_bytes"}], "cpu_mem": [{"host", "cpu_cores", "mem_bytes", "processes"}], "disk": [{"host", "path", "bytes"}]}`
-（以本人在各主機的帳號名稱過濾；`cpu_mem` 同 `/api/metrics/users` 的使用者欄位，只列有程序的主機；Prometheus 無法連線 `502`）
+（以本人在各主機的帳號名稱過濾；`cpu_mem` 的 `cpu_cores`、`mem_bytes`、`processes` 同 `/api/metrics/hosts/{name}/users` 的 `users[]` 欄位，只列有程序的主機；Prometheus 無法連線 `502`）
 
 | 方法 | 路徑 | 權限 | body → 回應 |
 |---|---|---|---|

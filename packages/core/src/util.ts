@@ -146,11 +146,6 @@ export function pyRound(x: number, nd = 0): number {
   return Number(pyFixed(x, nd))
 }
 
-/** Python's banker's round() of a float to an int. */
-export function roundHalfEven(x: number): number {
-  return Number(pyFixed(x, 0))
-}
-
 /** Python str(float) for CSV cells: 1200.0, 412.5. */
 export function pyFloatStr(x: number): string {
   if (Number.isInteger(x) && Math.abs(x) < 1e16) return `${x}.0`
