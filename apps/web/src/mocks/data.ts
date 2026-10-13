@@ -10,10 +10,8 @@ import type {
   DiskTrend,
   DiskUsage,
   FilesystemBoard,
-  FleetHistory,
   Gpu,
   GpuBoard,
-  GpuHistory,
   GpuMonthly,
   HealthBoard,
   HealthCheck,
@@ -21,7 +19,6 @@ import type {
   HealthStatus,
   Host,
   HostAccount,
-  HostHistory,
   HostLoad,
   HostMetrics,
   JobDetail,
@@ -29,9 +26,9 @@ import type {
   Person,
   Range,
   SeriesMap,
+  Shutdown,
   SshKey,
   UserLoad,
-  UserLoadBoard,
   Values,
 } from '@/lib/types'
 
@@ -84,37 +81,44 @@ type HostSpec = {
   fresh?: boolean
 }
 
-function specFor(i: number): HostSpec {
-  switch (i) {
-    case 1:
-    case 2:
-      return { model: 'NVIDIA GeForce RTX 3090', count: 8, memGiB: 24, up: true, nvidiaOk: true, monitored: true, group: 'gpu' }
-    case 3:
-      return { model: 'NVIDIA A100-SXM4-80GB', count: 4, memGiB: 80, up: true, nvidiaOk: false, monitored: true, group: 'gpu', smi: 3 }
-    case 4:
-      return { model: 'NVIDIA GeForce RTX 4090', count: 8, memGiB: 24, up: false, nvidiaOk: false, monitored: true, group: 'gpu' }
-    case 5:
-      return { model: '', count: 0, memGiB: 0, up: false, nvidiaOk: false, monitored: false, group: 'storage' }
-    case 6: // CPU-only: never on the GPU board
-      return { model: '', count: 0, memGiB: 0, up: false, nvidiaOk: false, monitored: true, group: 'cpu', fresh: true }
-    case 7: // CPU-only and reporting (CPU / 記憶體 page)
-      return { model: '', count: 0, memGiB: 0, up: true, nvidiaOk: false, monitored: true, group: 'cpu' }
-    default: // VITE_MOCK_HOSTS > 7: a mixed fleet in three groups, one host offline
-      return {
-        model: i % 4 === 0 ? 'NVIDIA RTX A6000' : 'NVIDIA GeForce RTX 3090',
-        count: i % 3 === 1 ? 4 : 8,
-        memGiB: i % 4 === 0 ? 48 : 24,
-        up: i !== 13,
-        nvidiaOk: true,
-        monitored: true,
-        group: ['gpu2', 'gpu3', 'gpu4'][i % 3],
-      }
+/** The default fleet: three zones (host groups), one host of each kind of trouble. */
+const FLEET: [string, HostSpec][] = [
+  ['gpu01', { model: 'NVIDIA GeForce RTX 3090', count: 8, memGiB: 24, up: true, nvidiaOk: true, monitored: true, group: 'R101' }],
+  ['gpu02', { model: 'NVIDIA GeForce RTX 3090', count: 8, memGiB: 24, up: true, nvidiaOk: true, monitored: true, group: 'R101' }],
+  ['gpu03', { model: 'NVIDIA A100-SXM4-80GB', count: 4, memGiB: 80, up: true, nvidiaOk: false, monitored: true, group: 'R101', smi: 3 }],
+  ['gpu04', { model: 'NVIDIA GeForce RTX 4090', count: 8, memGiB: 24, up: false, nvidiaOk: false, monitored: true, group: 'R101' }],
+  // never bootstrapped: not monitored, never collected (主機管理 shows 開始監控)
+  ['nas01', { model: '', count: 0, memGiB: 0, up: false, nvidiaOk: false, monitored: false, group: 'R203' }],
+  // CPU-only: never on the GPU board; cpu01 just started monitoring (no data yet)
+  ['cpu01', { model: '', count: 0, memGiB: 0, up: false, nvidiaOk: false, monitored: true, group: 'R203', fresh: true }],
+  ['cpu02', { model: '', count: 0, memGiB: 0, up: true, nvidiaOk: false, monitored: true, group: 'R203' }],
+  ['gpu05', { model: 'NVIDIA RTX A6000', count: 8, memGiB: 48, up: true, nvidiaOk: true, monitored: true, group: 'R203' }],
+  ['gpu06', { model: 'NVIDIA GeForce RTX 3090', count: 4, memGiB: 24, up: true, nvidiaOk: true, monitored: true, group: 'R203' }],
+  ['gpu07', { model: 'NVIDIA L40S', count: 8, memGiB: 48, up: true, nvidiaOk: true, monitored: true, group: 'B1F' }],
+  ['gpu08', { model: 'NVIDIA GeForce RTX 4090', count: 4, memGiB: 24, up: true, nvidiaOk: true, monitored: true, group: 'B1F' }],
+  // its labdeck-agent stopped reporting: health 監控 bad, 主機管理 shows 修復
+  ['gpu09', { model: 'NVIDIA GeForce RTX 3090', count: 8, memGiB: 24, up: true, nvidiaOk: true, monitored: true, group: 'B1F' }],
+]
+
+/** NEXT_PUBLIC_MOCK_HOSTS > 12: more of the same, spread over the zones, one offline. */
+function extra(i: number): HostSpec {
+  return {
+    model: i % 4 === 0 ? 'NVIDIA RTX A6000' : 'NVIDIA GeForce RTX 3090',
+    count: i % 3 === 1 ? 4 : 8,
+    memGiB: i % 4 === 0 ? 48 : 24,
+    up: i !== 15,
+    nvidiaOk: true,
+    monitored: true,
+    group: ['R101', 'R203', 'B1F'][i % 3],
   }
 }
 
-const hostCount = Math.max(1, Math.min(60, Number(process.env.NEXT_PUBLIC_MOCK_HOSTS) || 7))
-const names = Array.from({ length: hostCount }, (_, i) => (i === 5 ? 'cpu01' : i === 6 ? 'cpu02' : `gpu${String(i + 1).padStart(2, '0')}`))
-export const specs = new Map(names.map((n, i) => [n, specFor(i + 1)]))
+const hostCount = Math.max(1, Math.min(60, Number(process.env.NEXT_PUBLIC_MOCK_HOSTS) || FLEET.length))
+const fleetSpecs: [string, HostSpec][] = Array.from({ length: hostCount }, (_, i) =>
+  i < FLEET.length ? FLEET[i] : [`gpu${String(i - 2).padStart(2, '0')}`, extra(i + 1)],
+)
+const names = fleetSpecs.map(([n]) => n)
+export const specs = new Map(fleetSpecs)
 
 const OS_MIX = ['Ubuntu 22.04.4 LTS', 'Ubuntu 22.04.5 LTS', 'Ubuntu 20.04.6 LTS', 'Ubuntu 24.04.1 LTS', 'Ubuntu 22.04.4 LTS']
 const DRIVER_MIX = ['550.127.05', '550.127.05', '535.183.01', '525.147.05', '550.144.03', '580.82.07']
@@ -328,11 +332,6 @@ export function hostLoad(name: string, board: GpuBoard = gpuBoard()): HostLoad {
   }
 }
 
-export function userLoad(): UserLoadBoard {
-  const board = gpuBoard()
-  return { updated_at: iso(now() - 6000), hosts: hosts.filter((h) => h.monitored).map((h) => hostLoad(h.name, board)) }
-}
-
 // ---- metrics time series ----------------------------------------------------
 
 const STEP: Record<Range, number> = { '1h': 15, '6h': 60, '24h': 300, '7d': 1800, '30d': 7200 }
@@ -373,96 +372,6 @@ function grid(span: number, step: number) {
   const end = Math.floor(now() / 1000)
   return { step, start: end - span, end, n: Math.floor(span / step) + 1 }
 }
-const r1 = (v: number) => Math.round(v * 10) / 10
-/** Daily-ish wave in 0…100 around `base`; `gapAt` blanks a run of points (host offline, scrape missed). */
-function waveValues(key: string, g: { step: number; start: number; n: number }, base: number, amp: number, gaps: [number, number][] = []): Values {
-  return Array.from({ length: g.n }, (_, i) => {
-    if (gaps.some(([a, b]) => i >= a && i < b)) return null
-    const t = g.start + i * g.step
-    return r1(clamp(base + amp * Math.sin((t / 43200) * 2 * Math.PI + hash(key) * 6) + 14 * (noise(key, t / g.step) - 0.5)))
-  })
-}
-/** A host that is down now went offline 40 % of the way from the end. */
-const downFrom = (name: string, n: number): [number, number][] => (specs.get(name)?.up ? [] : [[Math.floor(n * 0.6), n]])
-const gpuHosts = () => hosts.filter((h) => h.monitored && (specs.get(h.name)?.count ?? 0) > 0 && specs.get(h.name)?.nvidiaOk)
-
-export function fleetHistory(range: Range): FleetHistory {
-  const g = grid(SPAN[range], STEP[range])
-  const busy: Values = []
-  const idle: Values = []
-  for (let i = 0; i < g.n; i++) {
-    if (i >= g.n - 4 && i < g.n - 2) {
-      busy.push(null) // Prometheus restarted: nobody reported
-      idle.push(null)
-      continue
-    }
-    let b = 0
-    let f = 0
-    for (const h of gpuHosts()) {
-      const s = specs.get(h.name)!
-      if (!s.up && i >= Math.floor(g.n * 0.6)) continue
-      const n = s.smi ?? s.count
-      const t = g.start + i * g.step
-      const day = 0.55 + 0.35 * Math.sin((t / 86400) * 2 * Math.PI - 1.2) // busier in the afternoon
-      const k = Math.round(clamp(n * day + 2 * (noise(`${h.name}fb`, t / 3600) - 0.5), 0, n))
-      b += k
-      f += n - k
-    }
-    busy.push(b)
-    idle.push(f)
-  }
-  const groups = [...new Set(hosts.map((h) => h.group))].sort().map((group) => {
-    const members = hosts.filter((h) => h.group === group)
-    const live = members.filter((h) => h.monitored && !specs.get(h.name)?.fresh)
-    const withGpu = live.filter((h) => (specs.get(h.name)?.count ?? 0) > 0 && specs.get(h.name)?.nvidiaOk)
-    const allDown = live.length > 0 && live.every((h) => !specs.get(h.name)?.up)
-    const gaps: [number, number][] = allDown ? [[Math.floor(g.n * 0.6), g.n]] : []
-    return {
-      group,
-      hosts_total: members.length,
-      hosts_up: live.filter((h) => specs.get(h.name)?.up).length,
-      gpu_util: withGpu.length ? waveValues(`${group}g`, g, 55, 30, gaps) : Array<number | null>(g.n).fill(null),
-      cpu_pct: live.length ? waveValues(`${group}c`, g, 35, 20, gaps) : Array<number | null>(g.n).fill(null),
-    }
-  })
-  return { range, step: g.step, start: g.start, end: g.end, gpus_busy: busy, gpus_idle: idle, groups }
-}
-
-export function gpuHistory(): GpuHistory {
-  const g = grid(3600, 60)
-  const board = gpuBoard()
-  const out: GpuHistory['hosts'] = {}
-  for (const h of board.hosts) {
-    const m: Record<string, Values> = {}
-    for (const gpu of h.gpus) {
-      if (gpu.util_pct === null) continue // the sick card: no utilization series
-      const k = `${h.host}-${gpu.index}`
-      const idleNow = gpu.idle
-      const vals = waveValues(k, g, idleNow ? 8 : 70, idleNow ? 6 : 25, k.endsWith('-3') && h.host === 'gpu01' ? [[20, 27]] : [])
-      // idle cards went idle a while ago; the newest point is the board's current value
-      m[gpu.uuid] = vals.map((v, i) => (v === null ? null : idleNow && i > g.n * (0.3 + 0.5 * hash(k)) ? r1(2 * hash(`${k}${i}`)) : v))
-      m[gpu.uuid][g.n - 1] = r1(gpu.util_pct)
-    }
-    if (Object.keys(m).length) out[h.host] = m
-  }
-  return { range: '1h', step: g.step, start: g.start, end: g.end, hosts: out }
-}
-
-export function hostHistory(): HostHistory {
-  const g = grid(21600, 300)
-  const out: HostHistory['hosts'] = {}
-  for (const h of hosts) {
-    const s = specs.get(h.name)!
-    if (!h.monitored || s.fresh) continue // never scraped: absent
-    const gaps = downFrom(h.name, g.n)
-    out[h.name] = {
-      cpu_pct: waveValues(`${h.name}cpu6`, g, 40, 30, gaps),
-      gpu_util: s.count && s.nvidiaOk ? waveValues(`${h.name}gpu6`, g, 50, 40, gaps) : null,
-    }
-  }
-  return { range: '6h', step: g.step, start: g.start, end: g.end, hosts: out }
-}
-
 const TiB = 1024 ** 4
 
 export function filesystems(): FilesystemBoard {
@@ -561,7 +470,8 @@ export function gpuMonthly(month: string): GpuMonthly {
 
 // ---- announcements / requests / jobs / audit ---------------------------------
 
-const MIN = 60000
+/** tomorrow 18:00: the pending scheduled shutdown of gpu05, gpu06 */
+const shutdownAt = iso(new Date(new Date(now() + 86400000).setHours(18, 0, 0, 0)).getTime())
 
 export const announcements: Announcement[] = [
   {
@@ -572,6 +482,7 @@ export const announcements: Announcement[] = [
     ends_at: iso(new Date(new Date(now() + 6 * 86400000).setHours(12, 0, 0, 0)).getTime()),
     created_by: 'alice',
     hosts: ['gpu03'],
+    shutdown: null,
   },
   {
     id: 4,
@@ -581,24 +492,27 @@ export const announcements: Announcement[] = [
     ends_at: iso(now() + 86400000),
     created_by: 'alice',
     hosts: ['gpu01'],
+    shutdown: null,
   },
   {
     id: 3,
+    title: '排程關機：gpu05、gpu06',
+    body: 'R203 機房電力檢修，請在關機前存檔並停止訓練工作；預計隔天早上恢復。\n時間到時系統會先廣播訊息，再關閉這些主機。',
+    starts_at: shutdownAt,
+    ends_at: null,
+    created_by: 'alice',
+    hosts: ['gpu05', 'gpu06'],
+    shutdown: { at: shutdownAt, hosts: ['gpu05', 'gpu06'], status: 'scheduled', job_id: 17 },
+  },
+  {
+    id: 2,
     title: '緊急維修：gpu02 電源供應器',
     body: 'gpu02 電源供應器告警，稍後停機檢修，請立刻存檔。',
     starts_at: daysAgo(0.1),
     ends_at: iso(now() + 86400000),
     created_by: 'alice',
     hosts: [],
-  },
-  {
-    id: 2,
-    title: '機房電力維護：部分主機將關機',
-    body: '配合機房年度電力檢修，gpu01、gpu02 將於下列時間關機，請提前存檔並停止訓練工作。\n預計隔天早上恢復。',
-    starts_at: daysAgo(1),
-    ends_at: iso(now() + 4 * 86400000),
-    created_by: 'alice',
-    hosts: [],
+    shutdown: null,
   },
   {
     id: 1,
@@ -608,7 +522,17 @@ export const announcements: Announcement[] = [
     ends_at: null,
     created_by: 'alice',
     hosts: [],
+    shutdown: null,
   },
+]
+
+// ---- scheduled shutdowns (主機管理 → 排程關機) -------------------------------------
+
+export const shutdowns: Shutdown[] = [
+  { id: 3, hosts: ['gpu05', 'gpu06'], at: shutdownAt, note: 'R203 機房電力檢修', status: 'scheduled', job_id: 17, created_by: 'alice',
+    created_at: daysAgo(0.3), cancelled_by: null, cancelled_at: null },
+  { id: 6, hosts: ['gpu04'], at: daysAgo(4), note: null, status: 'done', job_id: 13, created_by: 'alice',
+    created_at: daysAgo(5), cancelled_by: null, cancelled_at: null },
 ]
 
 const req = (r: Partial<AccountRequest> & Pick<AccountRequest, 'id' | 'kind' | 'sso_id' | 'username' | 'purpose'>): AccountRequest => ({
@@ -682,16 +606,12 @@ const SHUTDOWN_OUT = (cmd: string, host: string) => `TASK [${cmd}] *************
 
 const rawJobs: Omit<JobDetail, 'summary' | 'scoped' | 'failure'>[] = [
   {
-    id: 16, kind: 'shutdown', target_hosts: ['gpu01'], status: 'ok', actor: 'alice', created_at: iso(now() - MIN), run_at: iso(now() - MIN), finished_at: iso(now() - 0.8 * MIN), auto_confirm: false,
-    args: { target_hosts: 'gpu01', action: 'cancel', delay_min: 10 }, check_output: null, output: SHUTDOWN_OUT('shutdown -c', 'gpu01'),
+    id: 17, kind: 'shutdown', target_hosts: ['gpu05', 'gpu06'], status: 'queued', actor: 'alice', created_at: daysAgo(0.3), run_at: shutdownAt, finished_at: null, auto_confirm: true,
+    args: { target_hosts: 'gpu05,gpu06' }, check_output: null, output: null,
   },
   {
-    id: 15, kind: 'shutdown', target_hosts: ['gpu01'], status: 'ok', actor: 'alice', created_at: daysAgo(0.2), run_at: iso(now() - 2 * MIN), finished_at: iso(now() - 1.9 * MIN), auto_confirm: false,
-    args: { target_hosts: 'gpu01', action: 'poweroff', delay_min: 10 }, check_output: null, output: SHUTDOWN_OUT('shutdown -P +10', 'gpu01'),
-  },
-  {
-    id: 14, kind: 'shutdown', target_hosts: ['gpu02'], status: 'ok', actor: 'alice', created_at: daysAgo(0.1), run_at: iso(now() - 4 * MIN), finished_at: iso(now() - 3.9 * MIN), auto_confirm: false,
-    args: { target_hosts: 'gpu02', action: 'poweroff', delay_min: 10 }, check_output: null, output: SHUTDOWN_OUT('shutdown -P +10', 'gpu02'),
+    id: 13, kind: 'shutdown', target_hosts: ['gpu04'], status: 'ok', actor: 'alice', created_at: daysAgo(5), run_at: daysAgo(4), finished_at: daysAgo(4), auto_confirm: true,
+    args: { target_hosts: 'gpu04' }, check_output: null, output: SHUTDOWN_OUT('Shut down', 'gpu04'),
   },
   {
     id: 12, kind: 'users', target_hosts: ['gpu01', 'gpu02'], status: 'awaiting', actor: 'alice', created_at: daysAgo(0.01), run_at: daysAgo(0.01), finished_at: null, auto_confirm: false,
@@ -711,16 +631,12 @@ const rawJobs: Omit<JobDetail, 'summary' | 'scoped' | 'failure'>[] = [
     id: 9, kind: 'power', target_hosts: ['gpu04'], status: 'failed', actor: 'alice', created_at: daysAgo(3), run_at: daysAgo(3), finished_at: daysAgo(2.99), auto_confirm: true,
     args: { target_hosts: 'gpu04', power_state: 'on' }, check_output: null, output: 'fatal: [gpu04]: FAILED! => {"msg": "Unable to establish IPMI v2 / RMCP+ session"}\n',
   },
-  {
-    id: 8, kind: 'shutdown', target_hosts: ['gpu01', 'gpu02'], status: 'queued', actor: 'alice', created_at: daysAgo(1), run_at: iso(now() + 3 * 86400000 - 600000), finished_at: null, auto_confirm: true,
-    args: { target_hosts: 'gpu01,gpu02', action: 'poweroff', delay_min: 10 }, check_output: null, output: null,
-  },
 ]
 
 /** As the API describes them (summary, failure): see packages/core describeJob / failureSummary. */
 export const jobs: JobDetail[] = rawJobs.map((j) => ({
   ...j,
-  summary: `${({ collect: '收集資料', agents: '安裝監控', users: '帳號同步' } as Record<string, string>)[j.kind] ?? j.kind} @${j.target_hosts.join('、') || '全部主機'}`,
+  summary: `${({ collect: '收集資料', agents: '安裝監控', users: '帳號同步', shutdown: '排程關機' } as Record<string, string>)[j.kind] ?? j.kind} @${j.target_hosts.join('、') || '全部主機'}`,
   scoped: false,
   failure: j.status === 'failed' ? '工作失敗，請看下方輸出' : null,
 }))
@@ -785,6 +701,7 @@ const HEALTH_LABELS: [HealthKey, string][] = [
   ['gpu_missing', 'GPU 數量'],
   ['driver_drift', 'NVIDIA driver'],
   ['os_eol', 'OS 支援期'],
+  ['monitoring', '監控'],
 ]
 
 /** GET /api/admin/health, derived from the fixture hosts: broken apt, a nearly full /, mixed drivers and Ubuntu versions. */
@@ -842,6 +759,15 @@ export function healthBoard(metricsDown: boolean): HealthBoard {
           : h.nvidia_driver.startsWith(`${fleet}.`)
             ? ['ok', h.nvidia_driver]
             : ['warn', `${h.nvidia_driver}（多數主機為 ${fleet} 版）`],
+        monitoring: !h.monitored
+          ? ['bad', '尚未開始監控']
+          : metricsDown || s?.fresh
+            ? ['unknown', noLive ?? '尚未抓取到資料']
+            : h.name === 'gpu09'
+              ? ['bad', '監控程式沒有更新資料（procs.prom 47 分鐘前）']
+              : !s?.up
+                ? ['unknown', '主機離線']
+                : ['ok', '監控程式正常回報'],
         os_eol: !h.os
           ? ['unknown', '沒有 OS 資料']
           : h.os.includes('20.04')
@@ -849,7 +775,7 @@ export function healthBoard(metricsDown: boolean): HealthBoard {
             : ['ok', `${h.os}（支援到 ${h.os.includes('24.04') ? '2029-06' : '2027-06'}）`],
       }
       const checks: HealthCheck[] = HEALTH_LABELS.map(([key, label]) => ({ key, label, status: c[key][0], detail: c[key][1] }))
-      return { host: h.name, group: h.group, checks }
+      return { host: h.name, group: h.group, monitored: h.monitored, facts_at: h.facts_at, checks }
     }),
   }
 }
@@ -859,11 +785,11 @@ export function healthBoard(metricsDown: boolean): HealthBoard {
 // Short stand-in for packages/core/guide.md (the backend's built-in default).
 export const defaultGuide = `# 歡迎使用 {{site_name}}
 
-這份指南帶你從登記帳號到開始跑實驗。
+這份說明帶你從申請帳號到開始跑實驗。
 
-## 1. 登記
+## 1. 申請
 
-以 **{{oauth_name}}** 登入後到「[登記](/request)」填寫姓名、希望的帳號名稱、用途、GPU 需求與預計使用到的日期，助教會指派主機。
+以 **{{oauth_name}}** 登入後到「[申請](/apply)」填寫姓名、希望的帳號名稱、用途、GPU 需求與預計使用到的日期，助教會指派主機。
 
 ## 3. 第一次登入（改密碼）
 
@@ -883,7 +809,7 @@ export const defaultGuide = `# 歡迎使用 {{site_name}}
 | \`nvidia-smi\` | 看每張卡的使用率 |
 | \`CUDA_VISIBLE_DEVICES=2 python train.py\` | 只用第 2 張卡 |
 
-> 閒置 = 使用率 < 5% 且記憶體 < 1 GiB，見 [GPU 即時看板](/gpus)。
+> 空閒 = 使用率 < 5% 且記憶體 < 1 GiB，見「[主機](/hosts?free=1)」。
 `
 
 export const guide = { source: defaultGuide, updated_at: null as string | null, updated_by: null as string | null, members: '## 實驗室 Wi-Fi\n\nSSID `Example-Lab`，密碼請見這裡（示範資料）。' }

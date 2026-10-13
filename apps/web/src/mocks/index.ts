@@ -4,7 +4,7 @@
 // URL switches (persisted in localStorage):
 //   ?mock_role=anon|identity|member|admin   who is "logged in" (default admin)
 //   ?mock_metrics=down|up                   simulate Prometheus outage (502)
-import type { AccountRequest, Host, HostAccount, HostInput, JobDetail, NotifySettings, Person, Range, Session } from '@/lib/types'
+import type { AccountRequest, Host, HostAccount, HostInput, JobDetail, NotifySettings, Person, Range, Session, Shutdown } from '@/lib/types'
 
 import * as d from './data'
 
@@ -43,7 +43,7 @@ let tempPassword: string | null = 'Tq4-mZ8r-Kx2w'
 const notify: NotifySettings = {
   events: [
     { key: 'expiry', label: '帳號即將到期（30／7／0 天前）' },
-    { key: 'maintenance', label: '我有帳號的主機排定關機／維護' },
+    { key: 'maintenance', label: '我有帳號的主機排定維護' },
   ],
   discord: { available: true, linked: true, name: 'Alice' },
   email: { available: true, address: 'alice@example.edu', sso_address: 'alice@example.edu', pending: null },
@@ -203,18 +203,15 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     const range = (url.searchParams.get('range') ?? '6h') as Range
     return ok(d.hostMetrics(decodeURIComponent(m[1]), range))
   }
-  if (p === '/api/metrics/users') return metricsDown() ? err(502, '監控資料暫時無法取得') : ok(d.userLoad())
   if (p === '/api/metrics/gpus') return metricsDown() ? err(502, '監控資料暫時無法取得') : ok(d.gpuBoard())
   if (p === '/api/metrics/disk') return metricsDown() ? err(502, '監控資料暫時無法取得') : ok(d.diskUsage())
   if (p.startsWith('/api/metrics/') && metricsDown()) return err(502, '監控資料暫時無法取得')
-  if (p === '/api/metrics/fleet') return ok(d.fleetHistory((url.searchParams.get('range') ?? '24h') as Range))
-  if (p === '/api/metrics/history/gpus') return ok(d.gpuHistory())
-  if (p === '/api/metrics/history/hosts') return ok(d.hostHistory())
   if (p === '/api/metrics/disk/filesystems') return ok(d.filesystems())
   if (p === '/api/metrics/disk/trend') return ok(d.diskTrend(Number(url.searchParams.get('days') ?? 30)))
   if (p === '/api/metrics/gpu-monthly') {
     if (metricsDown()) return err(502, '監控資料暫時無法取得')
-    const month = url.searchParams.get('month') ?? new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toISOString().slice(0, 7)
+    const t = new Date()
+    const month = url.searchParams.get('month') ?? `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}`
     return ok(d.gpuMonthly(month))
   }
   if (p === '/api/calendar') {
@@ -270,7 +267,7 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
   if (p === '/api/me/usage') {
     const u = me().username
     return ok({
-      cpu_mem: d.userLoad().hosts.flatMap((h) => h.users.filter((x) => x.user === u && x.processes != null).map((x) => ({ host: h.host, cpu_cores: x.cpu_cores, mem_bytes: x.mem_bytes, processes: x.processes }))),
+      cpu_mem: d.hosts.filter((h) => h.monitored).map((h) => d.hostLoad(h.name)).flatMap((h) => h.users.filter((x) => x.user === u && x.processes != null).map((x) => ({ host: h.host, cpu_cores: x.cpu_cores, mem_bytes: x.mem_bytes, processes: x.processes }))),
       gpu_processes: d.gpuBoard().hosts.flatMap((h) => h.gpus.flatMap((g) => g.processes.filter((x) => x.user === u).map((x) => ({ host: h.host, gpu: g.index, pid: x.pid, comm: x.comm, mem_bytes: x.mem_bytes })))),
       disk: d.diskUsage().rows.filter((x) => x.owner === u).map((x) => ({ host: x.host, path: x.path, bytes: x.bytes })),
     })
@@ -294,7 +291,7 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
   if (p === '/api/admin/hosts' && method === 'POST') {
     const b = body as unknown as HostInput
     if (!b.name || !HOST_RE.test(b.name)) return err(400, '主機名稱格式不正確')
-    if (!GROUP_RE.test(b.group)) return err(400, '群組名稱格式不正確')
+    if (!GROUP_RE.test(b.group)) return err(400, '區域名稱格式不正確')
     if (d.hosts.some((h) => h.name === b.name)) return err(409, `主機 ${b.name} 已存在`)
     const h: Host = {
       ...d.hosts[0], name: b.name, monitored: false, facts_at: null, status: null, os: null, kernel: null, cpu_model: null, cpu_count: null,
@@ -322,11 +319,12 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     })
     return ok({ added: errors.length ? [] : added, skipped, errors })
   }
-  m = p.match(/^\/api\/admin\/hosts\/([^/]+)(?:\/(agents|collect))?$/)
+  m = p.match(/^\/api\/admin\/hosts\/([^/]+)(?:\/(agents|collect|start-monitoring))?$/)
   if (m) {
     const name = decodeURIComponent(m[1])
     const h = d.hosts.find((x) => x.name === name)
     if (!h) return err(404, '找不到主機')
+    if (m[2] === 'start-monitoring') return ok({ jobs: [newJob('agents', [name]), newJob('collect', [name])] })
     if (m[2]) return ok({ job_id: newJob(m[2], [name]) })
     if (method === 'PUT') {
       applyHostInput(h, body as unknown as HostInput)
@@ -515,10 +513,47 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     return ok(j)
   }
   if (p === '/api/admin/health') return ok(d.healthBoard(metricsDown()))
+  if (p === '/api/admin/shutdowns/preview') {
+    const names = (url.searchParams.get('hosts') ?? '').split(',').filter(Boolean)
+    const board = d.gpuBoard()
+    const out = names.map((host) => {
+      const procs = new Set(metricsDown() ? [] : d.hostLoad(host, board).users.map((u) => u.user).filter((u) => u !== 'root' && u !== 'system'))
+      const accounts = d.hostAccounts(host).filter((a) => a.managed && a.desired === 'present')
+      const users = [...new Set([...procs, ...accounts.map((a) => a.username)])].sort().map((user) => {
+        const p0 = d.people.find((x) => x.username === user)
+        return { user, processes: procs.has(user), account: accounts.some((a) => a.username === user), person: p0 ? { id: p0.id, username: p0.username, name: p0.name } : null }
+      })
+      return { host, up: d.specs.get(host)?.up ?? null, users }
+    })
+    const people = new Set(out.flatMap((h) => h.users.filter((u) => u.person).map((u) => u.person!.id)))
+    return ok({ metrics_ok: !metricsDown(), hosts: out, recipients: { people: people.size, discord: [...people].filter((id) => id === 1 || id === 3).length, email: people.size } })
+  }
+  if (p === '/api/admin/shutdowns' && method === 'POST') {
+    const hosts = (body?.hosts as string[]) ?? []
+    const at = body?.at === 'now' ? new Date().toISOString() : new Date(String(body?.at)).toISOString()
+    const id = d.announcements.length + 20
+    const job_id = newJob('shutdown', hosts, { run_at: at })
+    const note = (body?.note as string | null) ?? null
+    const s0: Shutdown = { id, hosts, at, note, status: 'scheduled', job_id, created_by: me().username, created_at: new Date().toISOString(), cancelled_by: null, cancelled_at: null }
+    d.shutdowns.unshift(s0)
+    d.announcements.unshift({ id, title: `排程關機：${hosts.join('、')}`, body: note ?? '時間到時系統會先廣播訊息，再關閉這些主機。', starts_at: at, ends_at: null, created_by: me().username, hosts, shutdown: { at, hosts, status: 'scheduled', job_id } })
+    return ok(s0)
+  }
+  if (p === '/api/admin/shutdowns') return ok(d.shutdowns)
+  m = p.match(/^\/api\/admin\/shutdowns\/(\d+)\/cancel$/)
+  if (m && method === 'POST') {
+    const s0 = d.shutdowns.find((x) => x.id === Number(m![1]))
+    if (!s0) return err(404, '找不到排程關機')
+    if (s0.status !== 'scheduled') return err(409, '已開始執行，無法取消')
+    Object.assign(s0, { status: 'cancelled', cancelled_by: me().username, cancelled_at: new Date().toISOString() })
+    const a = d.announcements.find((x) => x.id === s0.id)
+    if (a?.shutdown) a.shutdown = { ...a.shutdown, status: 'cancelled' }
+    return ok(s0)
+  }
   if (p === '/api/admin/announcements') {
     if (method === 'POST') {
       const b = body as { title: string; body: string; starts_at: string | null; ends_at: string | null; hosts?: string[] }
-      const a = { id: d.announcements.length + 10, title: b.title, body: b.body, starts_at: b.starts_at ?? new Date().toISOString(), ends_at: b.ends_at, created_by: me().username, hosts: d.hosts.map((h) => h.name).filter((n) => b.hosts?.includes(n)) }
+      const a = { id: d.announcements.length + 10, title: b.title, body: b.body, starts_at: b.starts_at ?? new Date().toISOString(), ends_at: b.ends_at, created_by: me().username, hosts: d.hosts.map((h) => h.name).filter((n) => b.hosts?.includes(n)), shutdown: null }
       d.announcements.unshift(a)
       return ok(a)
     }
@@ -531,7 +566,7 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
   if (p === '/api/admin/guide') {
     if (method === 'PUT') {
       const src = String(body?.source ?? '').replace(/\r\n/g, '\n').trim()
-      if (!src) return err(400, '請填寫指南內容')
+      if (!src) return err(400, '請填寫說明中心內容')
       const isDefault = src === d.defaultGuide.trim()
       Object.assign(d.guide, { source: isDefault ? d.defaultGuide : src, updated_at: isDefault ? null : new Date().toISOString(), updated_by: isDefault ? null : me().username })
     }
