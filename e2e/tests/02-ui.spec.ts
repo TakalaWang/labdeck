@@ -264,7 +264,20 @@ test('admin edits the new-member guide and a member reads it; the calendar feed 
   await pageOk(admin, '/admin/ops?tab=guide');
   await admin.getByLabel('Markdown').first().fill(
     `# ${marker}\n\n歡迎來到 {{site_name}}。\n\n## 找空卡\n\n\`\`\`bash\nnvidia-smi\n\`\`\`\n\n<img src=x onerror="window.__pwned=1">\n\n[x](javascript:window.__pwned=1)\n`);
-  await expect(admin.getByTestId('guide-preview')).toContainText('歡迎來到 E2E Lab。'); // live preview, placeholder filled
+  // one panel: the corner toggle swaps the source for the page as /guide renders it (placeholders filled), and back
+  const toggle = admin.getByRole('button', { name: '預覽', exact: true }).first();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(admin.getByTestId('guide-preview')).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  const preview = admin.getByTestId('guide-preview');
+  await expect(preview.getByRole('heading', { level: 1, name: marker })).toBeVisible();
+  await expect(preview).toContainText('歡迎來到 E2E Lab。');
+  await expect(admin.getByLabel('Markdown')).toHaveCount(1); // only the members' source is still shown
+  await toggle.press('Enter'); // keyboard works too
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(preview).toHaveCount(0);
+  await expect(admin.getByLabel('Markdown').first()).toHaveValue(new RegExp(`^# ${marker}\\n\\n歡迎來到 \\{\\{site_name\\}\\}。`)); // the edit survived
   await admin.getByRole('button', { name: '儲存', exact: true }).click();
   await expect(admin.getByText('已儲存新成員指南').first()).toBeVisible();
   const audit = await api(admin.request, 'GET', '/api/admin/audit');
