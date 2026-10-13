@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS hosts (
   boot_risk   INTEGER NOT NULL DEFAULT 0,  -- a remote reboot may hang in BIOS (e.g. dead CMOS battery)
   ssh_no_retry INTEGER NOT NULL DEFAULT 0, -- bans source IPs opening frequent SSH connections: ansible_ssh_retries 0
   monitored   INTEGER NOT NULL DEFAULT 0,
+  agent_version TEXT,                      -- monitoring version of the last successful agents job (NULL = never / unknown)
   no_shutdown INTEGER NOT NULL DEFAULT 0,
   room        TEXT,
   rack        TEXT,

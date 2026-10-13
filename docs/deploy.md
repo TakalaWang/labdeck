@@ -191,8 +191,8 @@ docker compose up -d
 ### 主機端收集程式改為 labdeck-agent
 
 主機上的收集腳本（`gpu.sh`、`procs.py`、`du.sh`、`smartmon.py`、`collect_host.py`）已換成單一執行檔 labdeck-agent（Rust，`crates/agent/`），
-指標與 collect JSON 的格式不變。`docker compose build` 會一併建置它（需要連得到 crates.io）。更新 image 後對所有已安裝監控的主機重跑
-「安裝監控」：會裝上 `/usr/local/lib/labdeck/labdeck-agent`、改寫 systemd unit 並重啟，舊的 `/usr/local/lib/lab-textfile/` 會被刪除。
+指標與 collect JSON 的格式不變。`docker compose build` 會一併建置它（需要連得到 crates.io）。更新 image 後已安裝監控的主機會在夜裡逐台重跑
+「安裝監控」（或手動按）：會裝上 `/usr/local/lib/labdeck/labdeck-agent`、改寫 systemd unit 並重啟，舊的 `/usr/local/lib/lab-textfile/` 會被刪除。
 「收集資料」會自己安裝（或更新）同一個執行檔，不需另外處理。
 
 ### 後端改為 TypeScript（Next.js + runner）
@@ -286,10 +286,11 @@ FastAPI 後端、Vite SPA 與 `ansible/inventory/portal.py` 已換成 TypeScript
    host key 是首次使用即信任（`ssh-keyscan`）；在意的話事後比對 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`。
    主機重灌後重跑同一個指令即可（會更新 host key 並重建 bot 帳號）。
    從 bot 共用同一個 sudo 密碼的舊版升級上來時，每台既有主機都要重跑一次這個指令（改成各主機自己的密碼），否則 runner 的 job 會 sudo 失敗。
-3. portal 上按「安裝監控」（`agents` job）→ 成功後自動列入 Prometheus（runner 數秒內更新 `targets.json`）。
-4. 按「收集資料」（`collect` job），或等每晚 03:00 自動收集。
+3. portal 上按「已完成，開始監控」：依序排入「安裝監控」（`agents` job，成功後自動列入 Prometheus，runner 數秒內更新 `targets.json`）與「收集資料」（`collect` job）。
 
-主機防火牆需放行監控主機連 22；有啟用 ufw 的主機，「安裝監控」會自動只對 `MONITORING_SOURCE` 開放 node_exporter 的 port（其他防火牆請手動開）。改了 `DATA_MOUNT_GLOB` 後要對所有主機重跑「安裝監控」（du 的 systemd unit 用到它）。
+主機防火牆需放行監控主機連 22；有啟用 ufw 的主機，「安裝監控」會自動只對 `MONITORING_SOURCE` 開放 node_exporter 的 port（其他防火牆請手動開）。
+改了 `DATA_MOUNT_GLOB`、`NODE_EXPORTER_PORT`、`MONITORING_SOURCE` 或更新了 image（新的 labdeck-agent／playbook）後不必手動重跑：
+每晚 01:00–05:00 runner 會一台一台（間隔 5 分鐘）重新安裝監控版本不同的主機（design.md 約定 F）；急的話可在主機的 ⋯ 選單按「安裝監控」。
 
 ## P1 監控檢查
 

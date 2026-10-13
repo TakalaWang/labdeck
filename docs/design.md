@@ -102,13 +102,13 @@ playbook 從這裡複製到主機（可用 `-e labdeck_agent_src=<路徑>` 改�
 ## 約定 C：hosts 表與 Ansible inventory
 
 `hosts(name PK, address, group_name, bmc_address NULL, bmc_status NULL, bmc_power NULL, bmc_checked_at NULL, bmc_note NULL,
-       console NULL, boot_risk INTEGER DEFAULT 0, ssh_no_retry INTEGER DEFAULT 0, monitored INTEGER DEFAULT 0, no_shutdown INTEGER DEFAULT 0,
+       console NULL, boot_risk INTEGER DEFAULT 0, ssh_no_retry INTEGER DEFAULT 0, monitored INTEGER DEFAULT 0, agent_version NULL, no_shutdown INTEGER DEFAULT 0,
        room, rack, psu, notes, facts_json, facts_at, created_at)`
 - **遠端電源控制（IPMI）已移除**：`bmc_address`、`bmc_status`、`bmc_power`、`bmc_checked_at`、`bmc_note`、`console`、`boot_risk`、
   `no_shutdown` 欄位留在表裡（就地遷移不刪欄位），web、runner 都不再讀寫；新增的主機這些欄位為 NULL／0。排程關機（api.md）不看 `no_shutdown`：網管選了哪些主機就關哪些。
 - `name`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`；`address`：IPv4、IPv6 或 DNS 名稱（嚴格驗證，不可含空白或逗號）。
 - `group_name`：`^[A-Za-z][A-Za-z0-9_]{0,31}$`，不可為 `all`、`ungrouped`、`no_shutdown`。
-- `monitored`：是否列入 Prometheus 抓取目標。
+- `monitored`：是否列入 Prometheus 抓取目標。`agent_version`：最後一次成功的 `agents` job 裝上的監控版本（約定 F；NULL = 沒有紀錄）。
 - `ssh_no_retry`：這台會封鎖頻繁開新 SSH 連線的來源 IP；設定時 inventory 給 hostvar `ansible_ssh_retries: 0`，蓋掉 `ansible/ansible.cfg` 的 `[connection] retries`。
 - 既有 DB 由 `initDb`（`packages/core`；web、runner 啟動時）就地遷移：欄位定義與 `schema.sql` 不同的表（只差空白、註解不算）會重建並複製
   所有欄位（只適用加欄位、放寬 CHECK）。重建前先 `VACUUM INTO /data/backup/pre-migrate-<UTC 時間>.db`（0600，不輪替，確認無誤後手動刪除）；
@@ -247,6 +247,13 @@ shutdown.yaml：`serial: 1`、become；assert `target_hosts` 非空，`wall` 一
 排程（runner，每日一次、可重入）：03:00 `collect`（監控中的主機）、04:00 後備份 DB
 （`/data/backup/portal-YYYYMMDD.db`，0600，`people.temp_password` 清成 NULL）。
 
+監控版本：`monitoringVersion()`（runner）= sha256（取前 16 碼）over monitoring_agents.yaml 的內容、labdeck-agent 執行檔（`/opt/labdeck/bin/labdeck-agent`；
+檔案不存在算空的）與注入的 agents 設定（`data_mount_glob`、`node_exporter_port`、`monitoring_source`）。`agents` job 成功的每台主機（`agentsDone` 設 `monitored=1` 時）
+同時存 `hosts.agent_version`。**夜間逐台重新安裝監控**：01:00–05:00 之間，沒有 `agents` job 在 `queued`／`running`、且上一個排程的 `agents` job 結束已滿 5 分鐘時，
+挑**一台**監控中、`agent_version` 與目前版本不同（NULL 也算）、今天還沒有排程 `agents` job 的主機（依名稱），排一個只含它的 `agents` job（actor `scheduler`）。
+一次一台、間隔 5 分鐘，不會一次連線大量主機；失敗的主機隔晚再試。更新 runner image（新的 labdeck-agent 或 playbook）或改 `.env` 的這些設定後，各主機會在接下來的夜裡自動更新
+（每晚 03:00 的 `collect` 也會更新 labdeck-agent 執行檔本身）。
+
 `finish` 只更新 `status='running'` 的 job；取消 job 以條件式 `UPDATE … WHERE status IN ('queued','awaiting','confirmed')`。
 
 管理員：網頁上的「移除成員」不能移除自己或最後一位啟用中的管理員（同 `demote-admin` 的規則），也不改 `role`。
@@ -326,7 +333,10 @@ users.yaml 語意（playbook 自己強制）：
 
 ## 新增主機流程（portal 顯示給網管）
 
-1. 主機管理（`/admin/hosts`）新增主機（或貼上 CSV：`name,address,group`）。
-2. 在監控主機上：`docker compose run --rm cli ansible-playbook playbooks/bootstrap_bot.yaml -l <name> -u <既有管理帳號> --ask-pass --ask-become-pass -e @/run/secrets/vault.yml -e monitoring_host_ip=<監控主機 IP>`（建立 bot 帳號、寫入 `/data/known_hosts`）。
-3. portal 上按「安裝監控」（`agents` job）→ 成功後自動列入 Prometheus。
-4. 按「收集資料」（`collect` job）或等每晚 03:00 自動收集。
+新增主機後，主機管理顯示一份三步驟的清單：
+
+1. **新增主機**：主機管理（`/admin/hosts`）新增（或貼上 CSV：`name,address,group`）。
+2. **複製 bootstrap 指令在監控主機執行**（`HostDetail.bootstrap_command`）：`docker compose run --rm cli ansible-playbook playbooks/bootstrap_bot.yaml -l <name> -u <既有管理帳號> --ask-pass --ask-become-pass -e @/run/secrets/vault.yml -e monitoring_host_ip=<監控主機 IP>`（建立 bot 帳號、寫入 `/data/known_hosts`）。
+3. **按「已完成，開始監控」**（`POST /api/admin/hosts/{name}/start-monitoring`）：依序排入 `agents`（成功後自動列入 Prometheus）與 `collect`。
+
+之後監控版本更新時由夜間排程逐台重新安裝（約定 F）；單台的「安裝監控」「收集資料」仍在主機的 ⋯ 選單，健康檢查的「監控」或「連線」為 bad 時主機管理顯示「修復」。

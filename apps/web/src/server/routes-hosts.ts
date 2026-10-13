@@ -157,14 +157,22 @@ route('DELETE', '/api/admin/hosts/{name}', (ctx) => {
 
 const HOST_JOBS: Record<string, string> = { agents: 'agents', collect: 'collect' }
 
-/** 安裝/更新監控 (agents) and 收集資料 (collect) for one host. */
+const hostJobArgs = (kind: string, name: string) => ({ target_hosts: name, ...(kind === 'collect' ? { collect_dir: config.collectDir } : {}) })
+
+/**
+ * 安裝/更新監控 (agents) and 收集資料 (collect) for one host; start-monitoring (the add-host checklist's
+ * 「已完成，開始監控」) queues both, agents first.
+ */
 route('POST', '/api/admin/hosts/{name}/{action}', (ctx: Ctx) => {
   const me = admin(ctx)
-  const kind = HOST_JOBS[ctx.params.action]
-  if (!kind || !Object.hasOwn(HOST_JOBS, ctx.params.action)) throw new HttpError(404, '找不到')
+  const { action } = ctx.params
+  if (action !== 'start-monitoring' && !Object.hasOwn(HOST_JOBS, action)) throw new HttpError(404, '找不到')
   const name = storedHost(ctx.con, ctx.params.name).name as string
-  const args = { target_hosts: name, ...(kind === 'collect' ? { collect_dir: config.collectDir } : {}) }
-  return { job_id: ctx.con.tx(() => enqueue(ctx.con, me.username, kind, args)) }
+  if (action === 'start-monitoring') {
+    return { jobs: ctx.con.tx(() => ['agents', 'collect'].map((kind) => enqueue(ctx.con, me.username, kind, hostJobArgs(kind, name)))) }
+  }
+  const kind = HOST_JOBS[action]
+  return { job_id: ctx.con.tx(() => enqueue(ctx.con, me.username, kind, hostJobArgs(kind, name))) }
 })
 
 route('PUT', '/api/admin/hosts/{name}/accounts/{username}/primary', (ctx) => {

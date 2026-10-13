@@ -381,6 +381,11 @@ test('every endpoint and the main flows', async () => {
     ['POST', '/api/admin/hosts/gpu01/bmc-check'], ['POST', '/api/admin/announcements/1/cancel-shutdown']]) {
     err(await call(method, url, method === 'GET' ? undefined : { hosts: ['gpu01'], power_state: 'off', confirm: 'gpu01' }), 404)
   }
+  // 「已完成，開始監控」: agents then collect for that one host
+  const started = ok(await post('/api/admin/hosts/gpu03/start-monitoring')).jobs
+  expect(started.map((id: number) => [val(con, 'SELECT kind FROM jobs WHERE id=?', id), val(con, 'SELECT args_json FROM jobs WHERE id=?', id)]))
+    .toEqual([['agents', '{"target_hosts": "gpu03"}'], ['collect', `{"target_hosts": "gpu03", "collect_dir": "${config.collectDir}"}`]])
+  err(await post('/api/admin/hosts/gpu03/start'), 404)
   expect(Number.isInteger(ok(await post('/api/admin/hosts/gpu02/collect')).job_id)).toBe(true)
   const jobs = ok(await get('/api/admin/jobs?limit=2'))
   expect(jobs.length).toBe(2)

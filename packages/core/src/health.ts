@@ -1,12 +1,12 @@
 import type { Row } from './db.ts'
 import { type Labels, PromError, prom, promql } from './prom.ts'
-import { isoOf, localIso } from './time.ts'
+import { iso, isoOf, localIso } from './time.ts'
 import { pyFixed } from './util.ts'
 
 // /api/admin/health (api.md 主機健康).
 
 export const HEALTH_LABELS: Record<string, string> = {
-  reachable: '連線', collect_age: '資料收集', apt: 'apt 套件來源', reboot_required: '待重開機',
+  reachable: '連線', monitoring: '監控', collect_age: '資料收集', apt: 'apt 套件來源', reboot_required: '待重開機',
   disk_root: '根目錄空間', disk_any: '最滿的磁碟', smart: '硬碟 SMART', gpu_missing: 'GPU 數量',
   driver_drift: 'NVIDIA driver', os_eol: 'OS 支援期',
 }
@@ -20,6 +20,8 @@ export type Live = {
   up: boolean | null
   fs: Map<string | undefined, Fs>
   smart: Map<string | undefined, boolean>
+  /** node_textfile_mtime_seconds by file name (procs.prom, gpu.prom, …) */
+  textfiles: Map<string, number>
   pci?: number
   smi?: number
   smi_ok?: boolean
@@ -64,6 +66,18 @@ export function hostHealth(r: Row, facts: Record<string, any>, nowTs: number, li
       : up
         ? ['ok', 'node_exporter 正常回應']
         : ['bad', 'node_exporter 抓不到（關機、斷網或服務停止）']
+
+  // labdeck-agent rewrites procs.prom every 30 s and gpu.prom every 15 s (約定 D)
+  const stale = ['procs.prom', 'gpu.prom'].filter((f) => !(nowTs - (live?.textfiles.get(f) ?? -Infinity) <= 600))
+  checks.monitoring = !monitored
+    ? r.facts_at ? ['bad', '尚未開始監控'] : ['unknown', '尚未收集資料（可能還沒 bootstrap）']
+    : noLive
+      ? ['unknown', noLive]
+      : up !== true
+        ? ['unknown', up === false ? 'node_exporter 抓不到，無法確認監控程式' : '尚未抓取到資料']
+        : stale.length
+          ? ['bad', `監控程式沒有更新資料（${stale.join('、')} 超過 10 分鐘未更新或不存在）`]
+          : ['ok', '監控程式正常更新資料']
 
   const at = r.facts_at as number | null
   const age = at ? nowTs - at : null
@@ -151,7 +165,7 @@ export function hostHealth(r: Row, facts: Record<string, any>, nowTs: number, li
 /** {instance: {up, fs: {mount: [pct, avail, days]}, smart: {device: ok}, pci, smi, smi_ok}} from Prometheus. */
 export async function healthLive(names: string[]): Promise<Map<string, Live>> {
   const live = new Map<string, Live & { fsRaw: Map<string | undefined, Fs> }>(
-    names.map((n) => [n, { up: null, fs: new Map(), smart: new Map(), fsRaw: new Map() }]),
+    names.map((n) => [n, { up: null, fs: new Map(), smart: new Map(), textfiles: new Map(), fsRaw: new Map() }]),
   )
   const [upRes, pctRes, availRes, daysRes, rawRes] = await Promise.all(
     ['status.up', 'health.fs_pct', 'health.fs_avail', 'health.fs_days', 'health.raw'].map((k) => prom(promql(k)) as Promise<[Labels, number | null][]>),
@@ -174,7 +188,9 @@ export async function healthLive(names: string[]): Promise<Map<string, Live>> {
   const raw: Record<string, 'pci' | 'smi' | 'smi_ok'> = { lab_gpu_pci_count: 'pci', lab_gpu_smi_count: 'smi', lab_nvidia_smi_ok: 'smi_ok' }
   each(rawRes, (h, l, v) => {
     if (l.__name__ === 'lab_smart_healthy') h.smart.set(l.device, v === 1)
-    else if (v !== null && l.__name__ && l.__name__ in raw) {
+    else if (l.__name__ === 'node_textfile_mtime_seconds') {
+      if (v !== null && l.file) h.textfiles.set(l.file.split('/').pop()!, v)
+    } else if (v !== null && l.__name__ && l.__name__ in raw) {
       if (l.__name__ === 'lab_nvidia_smi_ok') h.smi_ok = v === 1
       else h[raw[l.__name__] as 'pci' | 'smi'] = v
     }
@@ -212,6 +228,8 @@ export async function health(rows: Row[]) {
     hosts: rows.map((r) => ({
       host: r.name,
       group: r.group_name,
+      monitored: Boolean(r.monitored),
+      facts_at: iso(r.facts_at),
       checks: hostHealth(r, facts.get(r.name)!, nowTs, live && live.get(r.name), fleet),
     })),
   }

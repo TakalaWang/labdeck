@@ -112,8 +112,8 @@ test('host health lists gpu01 with its checks', async ({ page }) => {
   await expect(row.getByTestId('health-gpu_missing')).toHaveAttribute('data-status', 'bad'); // lspci card, no nvidia-smi
   const board = await api(page.request, 'GET', '/api/admin/health');
   const checks = board.hosts.find((h: any) => h.host === 'gpu01').checks;
-  expect(checks.map((c: any) => c.key)).toEqual(['reachable', 'collect_age', 'apt', 'reboot_required', 'disk_root', 'disk_any',
-    'smart', 'gpu_missing', 'driver_drift', 'os_eol']);
+  expect(checks.map((c: any) => c.key)).toEqual(['reachable', 'monitoring', 'collect_age', 'apt', 'reboot_required', 'disk_root',
+    'disk_any', 'smart', 'gpu_missing', 'driver_drift', 'os_eol']);
   await pageOk(page, '/hosts/gpu01');
   await expect(page.locator('#health').getByTestId('health-os_eol')).toHaveAttribute('data-status', 'warn');
   await pageOk(page, '/hosts'); // admins see the worst check in the host list

@@ -28,11 +28,16 @@ test('host onboarding and account lifecycle via the API', async ({ browser }) =>
     bootstrap('gpu01');
   });
 
-  await test.step('install monitoring agents', async () => {
-    const { job_id } = await api(admin, 'POST', '/api/admin/hosts/gpu01/agents');
-    const job = await waitForJob(admin, job_id);
+  await test.step('start monitoring: monitoring agents, then a collect', async () => {
+    const health = async () => (await api(admin, 'GET', '/api/admin/health')).hosts.find((h: any) => h.host === 'gpu01');
+    expect((await health()).checks.find((c: any) => c.key === 'monitoring').status).toBe('unknown'); // not bootstrapped before
+    const { jobs } = await api(admin, 'POST', '/api/admin/hosts/gpu01/start-monitoring');
+    expect((await api(admin, 'GET', `/api/admin/jobs/${jobs[1]}`)).kind).toBe('collect');
+    const job = await waitForJob(admin, jobs[0]);
+    expect(job.kind).toBe('agents');
     expect(job.status, job.output ?? '').toBe('ok');
     expect((await api(admin, 'GET', '/api/hosts/gpu01')).monitored).toBe(true);
+    expect((await waitForJob(admin, jobs[1])).status).toBe('ok');
     // root-owned, not the tarball's uid/gid (which may be a user on the host): only root can swap the binary
     const owners = gpu01('bash', '-c', 'stat -c %U:%G /opt/node_exporter-*.linux-amd64 /opt/node_exporter-*.linux-amd64/*');
     expect(new Set(owners.trim().split('\n'))).toEqual(new Set(['root:root']));
@@ -45,6 +50,13 @@ test('host onboarding and account lifecycle via the API', async ({ browser }) =>
         return hosts.find((h) => h.name === 'gpu01')?.status?.up ?? null;
       }, { timeout: 3 * 60_000, intervals: [5_000] })
       .toBe(true);
+    // labdeck-agent keeps its textfiles fresh: the health check 監控 is ok
+    await expect
+      .poll(async () => {
+        const h = (await api(admin, 'GET', '/api/admin/health')).hosts.find((x: any) => x.host === 'gpu01');
+        return h.checks.find((c: any) => c.key === 'monitoring').status;
+      }, { timeout: 2 * 60_000, intervals: [5_000] })
+      .toBe('ok');
   });
 
   await test.step('per-user CPU: a busy process of alice shows up in /api/metrics/users', async () => {

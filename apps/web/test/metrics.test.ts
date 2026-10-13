@@ -426,7 +426,7 @@ test('host health', async () => {
       JSON.stringify({ ...base, apt_check_ok: false }), nowS - 600)
   })
   login(person(con, 'boss', { role: 'admin' }))
-  const calls = prometheus([
+  const live = (gpuProm: number) => [
     ['max by (instance) (up{', [vec(1, { instance: 'gpu01' }), vec(0, { instance: 'gpu02' })]],
     ['predict_linear', [vec(2.5, { instance: 'gpu01', mountpoint: '/' }), vec(40, { instance: 'gpu01', mountpoint: '/data0' })]],
     ['(100 * (1 - node_filesystem_avail_bytes', [vec(90.2, { instance: 'gpu01', mountpoint: '/' }),
@@ -435,8 +435,13 @@ test('host health', async () => {
       vec(3e10, { instance: 'gpu01', mountpoint: '/data0' })]],
     ['lab_smart_healthy|', [vec(1, { __name__: 'lab_smart_healthy', instance: 'gpu01', device: 'sda' }),
       vec(0, { __name__: 'lab_smart_healthy', instance: 'gpu01', device: 'sdb' }), vec(2, { __name__: 'lab_gpu_pci_count', instance: 'gpu01' }),
-      vec(1, { __name__: 'lab_gpu_smi_count', instance: 'gpu01' }), vec(1, { __name__: 'lab_nvidia_smi_ok', instance: 'gpu01' })]],
-  ])
+      vec(1, { __name__: 'lab_gpu_smi_count', instance: 'gpu01' }), vec(1, { __name__: 'lab_nvidia_smi_ok', instance: 'gpu01' }),
+      // labdeck-agent's textfiles (the file label is a path in newer node_exporters)
+      vec(nowS - 20, { __name__: 'node_textfile_mtime_seconds', instance: 'gpu01', file: '/var/lib/node_exporter/textfile/procs.prom' }),
+      vec(gpuProm, { __name__: 'node_textfile_mtime_seconds', instance: 'gpu01', file: 'gpu.prom' }),
+      vec(nowS - 20, { __name__: 'node_textfile_mtime_seconds', instance: 'gpu02', file: 'procs.prom' })]],
+  ] as [string, unknown][]
+  const calls = prometheus(live(nowS - 10))
   let d = ok(await get('/api/admin/health'))
   expect(calls.length).toBe(5)
   expect(calls.some((c) => c.query.includes('instance='))).toBe(false)
@@ -448,15 +453,19 @@ test('host health', async () => {
   const g3 = healthOf(d, 'gpu03')
   const g4 = healthOf(d, 'gpu04')
   const statuses = (g: Record<string, [string, string]>) => Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v[0]]))
-  expect(statuses(g1)).toEqual({ reachable: 'ok', collect_age: 'ok', apt: 'ok', reboot_required: 'ok', disk_root: 'bad', disk_any: 'bad',
-    smart: 'bad', gpu_missing: 'bad', driver_drift: 'ok', os_eol: 'ok' })
+  expect(statuses(g1)).toEqual({ reachable: 'ok', monitoring: 'ok', collect_age: 'ok', apt: 'ok', reboot_required: 'ok', disk_root: 'bad',
+    disk_any: 'bad', smart: 'bad', gpu_missing: 'bad', driver_drift: 'ok', os_eol: 'ok' })
+  expect(d.hosts.map((h: any) => [h.host, h.monitored, h.facts_at !== null])).toEqual([['gpu01', true, true], ['gpu02', true, true],
+    ['gpu04', false, true], ['gpu03', false, false]])
   expect(g1.disk_root[1]).toBe('/ 已用 90%，剩 7.8 GB，照目前速度約 2.5 天後寫滿')
   expect(g1.disk_any[1].startsWith('/data0 已用 97%')).toBe(true)
   expect(g1.disk_any[1]).not.toContain('天後寫滿')
   expect(g1.smart[1]).toBe('未通過：sdb')
   expect(g1.gpu_missing[1]).toContain('只看到 1 張')
-  expect(statuses(g2)).toEqual({ reachable: 'bad', collect_age: 'warn', apt: 'bad', reboot_required: 'warn', disk_root: 'ok', disk_any: 'ok',
-    smart: 'unknown', gpu_missing: 'bad', driver_drift: 'warn', os_eol: 'warn' })
+  expect(statuses(g2)).toEqual({ reachable: 'bad', monitoring: 'unknown', collect_age: 'warn', apt: 'bad', reboot_required: 'warn',
+    disk_root: 'ok', disk_any: 'ok', smart: 'unknown', gpu_missing: 'bad', driver_drift: 'warn', os_eol: 'warn' })
+  expect(g3.monitoring).toEqual(['unknown', '尚未收集資料（可能還沒 bootstrap）'])
+  expect(g4.monitoring).toEqual(['bad', '尚未開始監控']) // bootstrapped and collected, never monitored
   expect(g2.reboot_required[1]).toContain('linux-image-5.15.0-120-generic、libc6')
   expect(g2.reboot_required[1]).toContain('300 天')
   expect(g2.driver_drift[1]).toBe('525.147.05（多數主機為 550 版）')
@@ -472,7 +481,14 @@ test('host health', async () => {
   expect(d.metrics_ok).toBe(false)
   g1 = healthOf(d, 'gpu01')
   expect(g1.reachable).toEqual(['unknown', '監控資料暫時無法取得'])
+  expect(g1.monitoring).toEqual(['unknown', '監控資料暫時無法取得'])
   expect(g1.smart).toEqual(['unknown', '監控資料暫時無法取得'])
+  prometheus(live(nowS - 11 * 60)) // gpu.prom not rewritten for 11 minutes: the agent is stuck
+  expect(healthOf(ok(await get('/api/admin/health')), 'gpu01').monitoring)
+    .toEqual(['bad', '監控程式沒有更新資料（gpu.prom 超過 10 分鐘未更新或不存在）'])
+  prometheus(live(nowS - 11 * 60).map(([k, v]) => [k, k === 'lab_smart_healthy|' ? (v as any[]).slice(0, 5) : v])) // no textfiles at all
+  expect(healthOf(ok(await get('/api/admin/health')), 'gpu01').monitoring[1]).toContain('procs.prom、gpu.prom')
+  prometheus([], { down: true })
   expect(g1.apt[0]).toBe('ok')
   expect(g1.gpu_missing).toEqual(['ok', '2 張']) // from the collected facts
   login(person(con, 'mem'))

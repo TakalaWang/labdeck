@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, chmodSync, constants } from 'node:fs'
 import path from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
@@ -40,6 +40,26 @@ export function injected(kind: string): Record<string, unknown> {
     default:
       return {}
   }
+}
+
+/** The labdeck-agent the playbooks copy to the hosts (built into the runner image, 約定 A). */
+const AGENT_BIN = '/opt/labdeck/bin/labdeck-agent'
+
+/**
+ * What an agents job installs: sha256 over monitoring_agents.yaml, the labdeck-agent binary (a missing file counts as
+ * empty) and the injected agents config. Stored per host (hosts.agent_version) after a successful agents job.
+ */
+export function monitoringVersion(): string {
+  const h = createHash('sha256')
+  for (const file of [`${config.ansibleDir}/${PLAYBOOKS.agents}`, AGENT_BIN]) {
+    try {
+      h.update(readFileSync(file))
+    } catch {
+      // missing: empty
+    }
+    h.update('\0')
+  }
+  return h.update(JSON.stringify(injected('agents'))).digest('hex').slice(0, 16)
 }
 
 /** Create `file` with `mode` (0600) before any data lands in it, replacing an older one and never following a symlink. */
@@ -291,10 +311,11 @@ export function recapOk(output: string, hosts: string[]): string[] {
   return hosts.filter((h) => ok.has(h))
 }
 
-/** Monitoring agents are installed → list these hosts in Prometheus (約定 F). */
+/** Monitoring agents are installed → list these hosts in Prometheus (約定 F), with the version they got. */
 export function agentsDone(con: DB, targetHosts: string): void {
+  const version = monitoringVersion()
   con.tx(() => {
-    for (const h of targetHosts.split(',')) con.run('UPDATE hosts SET monitored=1 WHERE name=?', h)
+    for (const h of targetHosts.split(',')) con.run('UPDATE hosts SET monitored=1, agent_version=? WHERE name=?', version, h)
     audit(con, 'runner', 'host_monitored', targetHosts)
   })
 }
@@ -306,6 +327,18 @@ export async function scheduled(con: DB, t: Date): Promise<void> {
     // monitored hosts only: an un-bootstrapped or dead host would just add failed SSH logins every night
     const hosts = con.all('SELECT name FROM hosts WHERE monitored = 1 ORDER BY name').map((r) => r.name)
     if (hosts.length) con.tx(() => enqueue(con, 'scheduler', 'collect', { collect_dir: config.collectDir, target_hosts: hosts.join(',') }))
+  }
+
+  // 01:00–05:00: re-apply monitoring to ONE outdated host at a time (agent_version ≠ the current version), at least
+  // 5 min after the previous one finished; a host gets one try a night (a failing one is retried the next night)
+  const lastDone = con.value<string>("SELECT MAX(finished_at) FROM jobs WHERE kind='agents' AND actor='scheduler'")
+  if (t.getHours() >= 1 && t.getHours() < 5 && !con.get("SELECT 1 FROM jobs WHERE kind='agents' AND status IN ('queued', 'running')")
+      && (!lastDone || parseIso(lastDone).getTime() <= addMinutes(t, -5).getTime())) {
+    const h = con.get(`SELECT name FROM hosts WHERE monitored = 1 AND agent_version IS NOT ?
+                       AND name NOT IN (SELECT json_extract(args_json, '$.target_hosts') FROM jobs
+                                        WHERE kind = 'agents' AND actor = 'scheduler' AND created_at >= ?)
+                       ORDER BY name LIMIT 1`, monitoringVersion(), today)
+    if (h) con.tx(() => enqueue(con, 'scheduler', 'agents', { target_hosts: h.name }))
   }
 
   if (t.getHours() >= 9) {

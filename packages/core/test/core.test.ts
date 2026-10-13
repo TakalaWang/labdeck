@@ -331,11 +331,11 @@ test('migrate an old schema', () => {
   // A DB made by the previous schema.sql (pilot deployment) gets the IPMI columns and job kind; rows survive.
   const schema = schemaSql()
   let old = schema.replace(
-    /\n {2}-- (IPMI|cancel-shutdown).*|\n {2}(bmc_status|bmc_power|bmc_checked_at|bmc_note|console|boot_risk|ssh_no_retry|shutdown_cancelled_at|shutdown_cancel_job_id) .*/g,
+    /\n {2}-- (IPMI|cancel-shutdown).*|\n {2}(bmc_status|bmc_power|bmc_checked_at|bmc_note|console|boot_risk|ssh_no_retry|agent_version|shutdown_cancelled_at|shutdown_cancel_job_id) .*/g,
     '',
   )
   old = old.replace(", 'bmc_check'", '')
-  for (const s of ['bmc_status', 'bmc_check', 'boot_risk', 'ssh_no_retry', 'shutdown_cancel']) expect(old).not.toContain(s)
+  for (const s of ['bmc_status', 'bmc_check', 'boot_risk', 'ssh_no_retry', 'agent_version', 'shutdown_cancel']) expect(old).not.toContain(s)
   config.dbPath = path.join(TMP, 'pilot', 'portal.db')
   mkdirSync(path.dirname(config.dbPath))
   const raw = new DatabaseSync(config.dbPath)
@@ -365,8 +365,8 @@ test('migrate an old schema', () => {
   expect(saved.prepare("SELECT 1 FROM pragma_table_info('hosts') WHERE name='bmc_status'").get()).toBeUndefined() // the old schema
   saved.close()
   const h = row(con, 'SELECT * FROM hosts')!
-  expect([h.name, h.bmc_address, h.no_shutdown, h.bmc_status, h.console, h.boot_risk, h.ssh_no_retry])
-    .toEqual(['gpu01', '198.51.100.11', 1, null, null, 0, 0])
+  expect([h.name, h.bmc_address, h.no_shutdown, h.bmc_status, h.console, h.boot_risk, h.ssh_no_retry, h.agent_version])
+    .toEqual(['gpu01', '198.51.100.11', 1, null, null, 0, 0, null])
   expect(inventory(con).get('gpu01')).toEqual({ ip: '192.0.2.11', groups: ['gpu'], monitored: false })
   // the removed kinds stay allowed by the schema (old jobs keep their history) but can't be queued any more
   con.exec("INSERT INTO jobs(kind, args_json, actor, run_at, created_at) VALUES ('bmc_check', '{}', 'a', 't', 't')")

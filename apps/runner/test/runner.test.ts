@@ -6,7 +6,9 @@ import {
   type DB, PLAYBOOKS, adopt, config, enqueue, enqueueHostAccount, enqueueUsers, grant, localIso,
   usersJobStale, validateJob,
 } from '@labdeck/core'
-import { argv, agentsDone, playbookEnv, finish, recapOk, runJob, runnerIo, scheduled, writeInventory, writeTargets } from '../src/runner.ts'
+import {
+  argv, agentsDone, monitoringVersion, playbookEnv, finish, recapOk, runJob, runnerIo, scheduled, writeInventory, writeTargets,
+} from '../src/runner.ts'
 import '../../web/src/server/index.ts'
 import { NOTIFIED, TMP, addDaysIso, fresh, keygen, observe, offline, person, prometheus, raises, row, today, val, vec } from '../../../packages/core/test/helpers.ts'
 import { err, get, login, ok, post, put, setSession } from '../../web/test/client.ts'
@@ -235,7 +237,7 @@ test('the schedule is idempotent', async () => {
   expect(ok(await get(`/api/admin/jobs/${listed[0].id}`)).args.target_hosts).toBe('gpu01')
   rmSync(backupFile)
   con = fresh()
-  con.tx(() => con.run('UPDATE hosts SET monitored=1'))
+  con.tx(() => con.run('UPDATE hosts SET monitored=1, agent_version=?', monitoringVersion())) // up to date: no nightly re-apply
   const at = (h: number, m: number) => {
     const d = new Date()
     d.setHours(h, m, 0, 0)
@@ -359,13 +361,57 @@ test('injected fields; agents marks hosts monitored', async () => {
     { target_hosts: 'gpu02', data_mount_glob: '/srv/data*', node_exporter_port: 9100, monitoring_source: '' }])
   expect(calls[1].argv[3]).toContain('monitoring_agents.yaml')
   expect(con.all('SELECT args_json FROM jobs').some((r) => r.args_json.includes('data_mount_glob'))).toBe(false)
-  expect(val(con, "SELECT monitored FROM hosts WHERE name='gpu02'")).toBe(1)
+  expect(Object.values(row(con, "SELECT monitored, agent_version FROM hosts WHERE name='gpu02'")!)).toEqual([1, monitoringVersion()])
   expect(val(con, "SELECT target FROM audit WHERE action='host_monitored'")).toBe('gpu02')
   agentsDone(con, 'gpu01,gpu03')
-  expect(val(con, 'SELECT COUNT(*) FROM hosts WHERE monitored=1')).toBe(3)
+  expect(val(con, 'SELECT COUNT(*) FROM hosts WHERE monitored=1 AND agent_version IS NOT NULL')).toBe(3)
   con.tx(() => con.run("UPDATE jobs SET status='queued', args_json=? WHERE id=?", JSON.stringify({ target_hosts: 'gpu02', data_mount_glob: '/' }), agents))
   await runJob(con, job(con, agents)) // a stored payload that already carries a † field is refused before anything runs
   expect(val(con, 'SELECT output FROM jobs WHERE id=?', agents).startsWith('[runner] payload rejected')).toBe(true)
+})
+
+test('monitoring is re-applied at night to outdated hosts, one at a time', async () => {
+  const con = fresh()
+  const v = monitoringVersion()
+  expect(v).toMatch(/^[0-9a-f]{16}$/)
+  const saved = config.nodeExporterPort
+  config.nodeExporterPort = 9101 // the injected config is part of the version
+  try {
+    expect(monitoringVersion()).not.toBe(v)
+  } finally {
+    config.nodeExporterPort = saved
+  }
+  // gpu01 never got a version, gpu02 an old one, gpu03 is current; gpu04-like unmonitored hosts never count
+  con.tx(() => {
+    con.run("UPDATE hosts SET monitored=1, agent_version=CASE name WHEN 'gpu02' THEN 'old' WHEN 'gpu03' THEN ? END", v)
+    con.run("INSERT INTO hosts(name, address, group_name, created_at) VALUES ('gpu04', '192.0.2.14', 'gpu', 't')")
+  })
+  const at = (h: number, m = 0, days = 0) => {
+    const d = new Date(Date.now() + days * 86_400_000)
+    d.setHours(h, m, 0, 0)
+    return d
+  }
+  const agents = () => con.all("SELECT id, args_json, status FROM jobs WHERE kind='agents' ORDER BY id")
+  await scheduled(con, at(0, 59))
+  await scheduled(con, at(5, 0))
+  expect(agents()).toEqual([]) // only 01:00–05:00
+  await scheduled(con, at(1, 0))
+  await scheduled(con, at(1, 1)) // one queued: nothing more
+  expect(agents().map((j) => [j.args_json, j.status])).toEqual([['{"target_hosts": "gpu01"}', 'queued']])
+  expect(val(con, "SELECT actor FROM jobs WHERE kind='agents'")).toBe('scheduler')
+  const done = (id: number, status: string, finished: Date) =>
+    con.tx(() => con.run('UPDATE jobs SET status=?, finished_at=? WHERE id=?', status, localIso(finished), id))
+  done(agents()[0].id, 'failed', at(1, 10))
+  await scheduled(con, at(1, 12)) // < 5 min after the last one finished
+  expect(agents().length).toBe(1)
+  await scheduled(con, at(1, 15))
+  expect(agents().map((j) => j.args_json)).toEqual(['{"target_hosts": "gpu01"}', '{"target_hosts": "gpu02"}']) // gpu01 failed: next night
+  con.tx(() => con.run("UPDATE hosts SET agent_version=? WHERE name='gpu02'", v)) // its job succeeded
+  done(agents()[1].id, 'ok', at(1, 20))
+  await scheduled(con, at(1, 30))
+  expect(agents().length).toBe(2) // gpu03 is current, gpu04 not monitored, gpu01 already tried tonight
+  await scheduled(con, at(1, 0, 1)) // the next night: gpu01 again
+  expect(agents().map((j) => j.args_json).slice(2)).toEqual(['{"target_hosts": "gpu01"}'])
 })
 
 test('agents marks each successful host', () => {

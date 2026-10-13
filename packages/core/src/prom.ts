@@ -45,7 +45,7 @@ export const PROMQL: Record<string, string> = {
   // Days until predict_linear over the last 6 h reaches 0 free bytes (a / (a - a in 1 day)); only shrinking ones.
   'health.fs_days':
     'min by (instance, mountpoint) (predict_linear(node_filesystem_avail_bytes{$h,$fs}[6h], 0) / (predict_linear(node_filesystem_avail_bytes{$h,$fs}[6h], 0) - predict_linear(node_filesystem_avail_bytes{$h,$fs}[6h], 86400)) > 0)',
-  'health.raw': '{$h,__name__=~"lab_smart_healthy|lab_gpu_pci_count|lab_gpu_smi_count|lab_nvidia_smi_ok"}',
+  'health.raw': '{$h,__name__=~"lab_smart_healthy|lab_gpu_pci_count|lab_gpu_smi_count|lab_nvidia_smi_ok|node_textfile_mtime_seconds"}',
   // History charts: range queries over every instance at once, split by DB host here
   'fleet.gpus': 'count by (instance) (lab_gpu_utilization_percent{$h})',
   'fleet.gpus_idle':

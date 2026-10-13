@@ -177,7 +177,8 @@ Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預�
 | POST | `/api/admin/hosts/import` | admin | `{csv}`（每行 `name,address,group`，其他欄數為該行錯誤）→ `{added: [name], skipped: [{name, reason}], errors: [{line, error}]}`（有任何 error 則全部不匯入） |
 | PUT | `/api/admin/hosts/{name}` | admin | 同新增欄位（不含 name）+ `monitored` → `Host` |
 | DELETE | `/api/admin/hosts/{name}` | admin | `{confirm: "<name>"}` → `{}`；受管帳號須都已取消開通（`desired=locked`）且在主機上已鎖定或不存在，或已刪除（`desired=absent` 且不存在），否則 `409` 並列出帳號；這些帳號列一併刪除 |
-| POST | `/api/admin/hosts/{name}/agents` | admin | → `{job_id}` |
+| POST | `/api/admin/hosts/{name}/start-monitoring` | admin | → `{jobs: [agents 的 job_id, collect 的 job_id]}`；新增主機清單的「已完成，開始監控」：依序排入這台的 `agents`、`collect`（design.md「新增主機流程」） |
+| POST | `/api/admin/hosts/{name}/agents` | admin | → `{job_id}`（安裝／更新監控，⋯ 選單與「修復」用） |
 | POST | `/api/admin/hosts/{name}/collect` | admin | → `{job_id}` |
 | POST | `/api/admin/hosts/{name}/accounts/{username}/lock` | admin | → `{job_id}`；**鎖定這台主機上的帳號**（已認領的受管帳號）：`desired='locked'`、排入只含這一筆的 users job，**一律先預覽、由網管確認**；不刪除任何東西，之後可用人員頁「停用／恢復主機帳號」恢復。保留帳號（`root`、bot、`RESERVED_USERS`）與名稱不合法 `400`；沒有這個帳號 `400`；沒有人認領的帳號 `400`（請先認領或改用刪除）；已刪除的 `400`。稽核 `account_lock` |
 | PUT | `/api/admin/hosts/{name}/accounts/{username}/primary` | admin | `{primary: bool}` → `{primary}`；不是這台主機的受管帳號 `404`；稽核 `primary_set` |
@@ -461,14 +462,16 @@ Discord 的 redirect URI = `${PUBLIC_URL}/auth/discord/callback`（Caddy 已把 
 `GET /api/admin/health`
 ```json
 {"updated_at": "…", "metrics_ok": true, "fleet_driver": "550",
- "hosts": [{"host": "gpu01", "group": "gpu",
+ "hosts": [{"host": "gpu01", "group": "gpu", "monitored": true, "facts_at": "…" | null,
             "checks": [{"key": "disk_root", "status": "warn", "label": "根目錄空間", "detail": "/ 已用 88%，剩 7.8 GB，照目前速度約 5.2 天後寫滿"}]}]}
 ```
-每台主機（順序同 `/api/hosts`）一律有以下 10 項，`status` 為 `ok|warn|bad|unknown`，`detail` 為給人看的說明：
+每台主機（順序同 `/api/hosts`）一律有以下 11 項（依此順序），`status` 為 `ok|warn|bad|unknown`，`detail` 為給人看的說明。
+`monitoring` 或 `reachable` 為 bad 的主機，主機管理顯示「修復」（單台的「安裝監控」）：
 
 | key | 來源 | 判斷 |
 |---|---|---|
 | `reachable` | `up` | 1 ok；0 bad；未監控、未抓取或 Prometheus 無法連線 unknown |
+| `monitoring`（監控） | `monitored`、`facts_at`、`node_textfile_mtime_seconds`（`procs.prom`、`gpu.prom`，約定 D） | 已收集過資料（bootstrap 過）但未監控 bad「尚未開始監控」；監控中且 `up` 為 1 但這兩個檔超過 10 分鐘沒更新或不存在 bad「監控程式沒有更新資料」；Prometheus 無法連線、未抓取或 `up` 為 0，以及從未收集過的未監控主機 unknown；其他 ok |
 | `collect_age` | `facts_at` | 從未收集 bad；> 2 天 warn；> 7 天 bad |
 | `apt` | facts `apt_check_ok`、`apt_update_at`（約定 E） | check 失敗 bad；最後成功更新距收集時間 > 3 天 warn、> 14 天 bad；沒有紀錄 unknown |
 | `reboot_required` | facts | 需要重開機 warn（附套件、開機天數） |
