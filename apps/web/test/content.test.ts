@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import { config, io } from '@labdeck/core'
-import { DEFAULT_GUIDE, GUIDE_MAX, fillPlaceholders, icsFold, icsText } from '../src/server/routes-content.ts'
+import { DEFAULT_GUIDE, GUIDE_MAX, dataDirsText, fillPlaceholders, icsFold, icsText } from '../src/server/routes-content.ts'
 import { addDaysIso, fresh, localIsoOf, offline, person, row, val } from '../../../packages/core/test/helpers.ts'
 import { ORIGIN, SESSION, call, err, get, login, ok, post, put, setSession } from './client.ts'
 
@@ -21,6 +21,7 @@ test('guide: default, update and placeholders', async () => {
   expect(fillPlaceholders('{{site_name}}/{{ oauth_name }}/{{public_url}}/{{nope}}/{{site_name'))
     .toBe('Test Lab/ExampleID/https://portal.test/{{nope}}/{{site_name')
   expect(fillPlaceholders('{{site_name}}')).toBe(config.siteName) // plain text, no regex escapes applied
+  expect(fillPlaceholders('{{data_dirs}}/<帳號>')).toBe('/srv/data…/<帳號>') // DATA_MOUNT_GLOB=/srv/data*
   err(await put('/api/admin/guide', { source: 'x' }), 403)
 
   login(mem)
@@ -31,7 +32,7 @@ test('guide: default, update and placeholders', async () => {
   expect(a.source).toBe(DEFAULT_GUIDE())
   expect(a.default).toBe(DEFAULT_GUIDE())
   expect(a.source).toContain('{{site_name}}')
-  expect(a.placeholders).toEqual({ site_name: 'Test Lab', oauth_name: 'ExampleID', public_url: 'https://portal.test' })
+  expect(a.placeholders).toEqual({ site_name: 'Test Lab', oauth_name: 'ExampleID', public_url: 'https://portal.test', data_dirs: '/srv/data…' })
   for (const headers of [{ Origin: ORIGIN }, { Origin: 'https://evil.example', 'X-CSRF-Token': 'tok' }]) {
     err(await call('PUT', '/api/admin/guide', { source: 'hacked' }, headers), 403, 'CSRF')
   }
@@ -55,6 +56,24 @@ test('guide: default, update and placeholders', async () => {
   login(boss) // saving the built-in text verbatim goes back to the default
   expect(ok(await put('/api/admin/guide', { source: DEFAULT_GUIDE() })).is_default).toBe(true)
   expect([val(con, 'SELECT COUNT(*) FROM pages'), val(con, 'SELECT COUNT(*) FROM audit')]).toEqual([0, 2])
+})
+
+test('guide: {{data_dirs}} is DATA_MOUNT_GLOB in words', () => {
+  expect(dataDirsText('/eva_data*')).toBe('/eva_data…')
+  expect(dataDirsText('/data')).toBe('/data') // no wildcard: as is
+  expect(dataDirsText('/data?/scratch*')).toBe('/data…/scratch…')
+  expect(dataDirsText('/mnt/disk[0-9]*')).toBe('/mnt/disk…') // a bracket expression and a star in a row: one …
+  expect(dataDirsText('/data*,/scratch*')).toBe('/data…、/scratch…')
+  expect(dataDirsText(' /data* , /scratch*  /nvme? ')).toBe('/data…、/scratch…、/nvme…')
+  expect(dataDirsText('/data*, /data?')).toBe('/data…') // same words once
+  for (const unset of ['', '  ', ' , ']) expect(dataDirsText(unset)).toBe('資料碟')
+  const was = config.dataMountGlob
+  try {
+    config.dataMountGlob = '/eva_data*'
+    expect(fillPlaceholders('{{ data_dirs }}')).toBe('/eva_data…')
+  } finally {
+    config.dataMountGlob = was
+  }
 })
 
 test('guide: the members section only for members', async () => {

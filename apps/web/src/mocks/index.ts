@@ -50,7 +50,7 @@ const notify: NotifySettings = {
   prefs: { discord: ['maintenance'], email: ['expiry', 'maintenance'] },
 }
 
-const GUIDE_VALUES: Record<string, string> = { site_name: 'LabDeck', oauth_name: 'SSO', public_url: location.origin }
+const GUIDE_VALUES: Record<string, string> = { site_name: 'LabDeck', oauth_name: 'SSO', public_url: location.origin, data_dirs: '/data…' }
 
 const ok = (body: unknown): Result => ({ status: 200, body })
 const err = (status: number, error: string): Result => ({ status, body: { error } })
@@ -133,7 +133,7 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     return ok({ registration: mine[0] ?? null, can_register: !isMember && !pending })
   }
   if (p === '/api/guide') {
-    const fill = (t: string) => t.replace(/\{\{\s*(site_name|oauth_name|public_url)\s*\}\}/g, (_, k: string) => GUIDE_VALUES[k])
+    const fill = (t: string) => t.replace(/\{\{\s*(site_name|oauth_name|public_url|data_dirs)\s*\}\}/g, (_, k: string) => GUIDE_VALUES[k])
     return ok({ markdown: fill(d.guide.source), members_markdown: isMember && d.guide.members ? fill(d.guide.members) : null, updated_at: d.guide.updated_at, updated_by: d.guide.updated_by, is_default: d.guide.updated_at === null })
   }
   if (!isMember) return err(403, '尚未開通實驗室帳號')

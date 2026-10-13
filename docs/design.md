@@ -91,7 +91,7 @@ playbook 從這裡複製到主機（可用 `-e labdeck_agent_src=<路徑>` 改�
 | `BOT_USER`（`labbot`） | runner 登入主機用的帳號 |
 | `RESERVED_USERS`（空） | 額外保留帳號，逗號分隔（例如各主機的共用管理帳號）；`root` 與 `BOT_USER` 一律保留 |
 | `UID_MIN`、`UID_MAX`（`20000`、`29999`） | 新帳號 UID 分配區段 |
-| `DATA_MOUNT_GLOB`（`/data*`） | 主機上的資料碟掛載點 glob（collect 的 mounts、du 每週掃描的根目錄） |
+| `DATA_MOUNT_GLOB`（`/data*`） | 主機上的資料碟掛載點 glob（collect 的 mounts、du 每週掃描的根目錄；新成員指南的 `{{data_dirs}}`） |
 | `MONITORING_SOURCE`（空） | 監控主機的來源 IP/CIDR：安裝監控時在啟用 ufw 的主機上只對它開放 node_exporter 的 port（†`monitoring_source`）；bootstrap 的 bot key `from=` 預設值 |
 | `NODE_EXPORTER_PORT`（`9100`） | 各主機 node_exporter 的 port（agents job 的 †欄位 `node_exporter_port`、Prometheus 抓取目標） |
 | `DISCORD_CLIENT_ID`、`DISCORD_CLIENT_SECRET`（空 = 不提供 Discord 個人通知） | Discord OAuth2 app（scope `identify`，redirect URI `${PUBLIC_URL}/auth/discord/callback`）；通知以 `<@id>` 發在 `DISCORD_WEBHOOK_URL`，不需 bot token |

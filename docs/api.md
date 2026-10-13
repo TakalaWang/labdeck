@@ -61,13 +61,15 @@
 ## 新成員指南
 
 Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預設（`packages/core/guide.md`）。
-替換字只有固定幾個：`{{site_name}}`、`{{oauth_name}}`、`{{public_url}}`（大括號內可有空白），以純字串取代設定值；
+替換字只有固定幾個：`{{site_name}}`、`{{oauth_name}}`、`{{public_url}}`、`{{data_dirs}}`（大括號內可有空白），以純字串取代設定值；
+`{{data_dirs}}` 是 `DATA_MOUNT_GLOB` 給人看的寫法：每個 glob 的萬用字元（`*`、`?`、`[…]`，連續的算一個）換成 `…`（`/eva_data*` → `/eva_data…`），
+多個 glob（逗號或空白分隔）以「、」連接、重複的只列一次；沒有任何 glob 時為「資料碟」（`DATA_MOUNT_GLOB` 未設定時用預設的 `/data*`，即 `/data…`）。
 其他 `{{…}}` 原樣保留（不是 template engine）。Markdown 由前端以 react-markdown 繪製：不繪製原始 HTML、過濾 `javascript:` 等連結。
 
 | 方法 | 路徑 | 權限 | body → 回應 |
 |---|---|---|---|
 | GET | `/api/guide` | identity | → `{markdown, members_markdown, updated_at, updated_by, is_default}`（皆已套用替換字；`members_markdown` 只給帳號啟用中的成員，其他人或內容空白時為 `null`） |
-| GET | `/api/admin/guide` | admin | → `{source, default, placeholders: {site_name, oauth_name, public_url}, members_source, updated_at, updated_by, is_default}`（`source` 為原文） |
+| GET | `/api/admin/guide` | admin | → `{source, default, placeholders: {site_name, oauth_name, public_url, data_dirs}, members_source, updated_at, updated_by, is_default}`（`source` 為原文） |
 | PUT | `/api/admin/guide` | admin | `{source}` → 同 GET；空白 `400`、超過 50,000 字 `400`；與預設內容相同時刪除 DB 內容（回到預設，之後預設更新會跟著變）；寫稽核 `guide_update`（`{chars, sha256, default}`） |
 | PUT | `/api/admin/guide/members` | admin | `{source}` → 同 GET `/api/admin/guide`；成員專區（`pages` key `guide_members`，與公開指南分開存）；空白＝清除；超過 50,000 字 `400`；稽核 `guide_update` 只記 `{chars, sha256}` |
 

@@ -59,9 +59,20 @@ export function DEFAULT_GUIDE(): string {
   return defaultGuide
 }
 export const GUIDE_MAX = 50_000
-const PLACEHOLDER_RE = /\{\{\s*(site_name|oauth_name|public_url)\s*\}\}/g
+const PLACEHOLDER_RE = /\{\{\s*(site_name|oauth_name|public_url|data_dirs)\s*\}\}/g
 
-const placeholders = () => ({ site_name: config.siteName, oauth_name: config.oauthName, public_url: config.publicUrl })
+/**
+ * DATA_MOUNT_GLOB in words for the guide: each glob's wildcards (`*`, `?`, `[…]`) become `…`, so `/data*` → `/data…`;
+ * several globs (comma or whitespace separated) are joined with 、; nothing left → 資料碟.
+ */
+export function dataDirsText(glob: string): string {
+  const dirs = glob.split(/[\s,，、]+/).filter(Boolean).map((g) => g.replace(/(\[[^\]]*\]|[*?])+/g, '…'))
+  return [...new Set(dirs)].join('、') || '資料碟'
+}
+
+const placeholders = () => ({
+  site_name: config.siteName, oauth_name: config.oauthName, public_url: config.publicUrl, data_dirs: dataDirsText(config.dataMountGlob),
+})
 
 /** {{site_name}} etc. → the configured value: plain substitution of a fixed set, never a template engine. */
 export function fillPlaceholders(text: string): string {
