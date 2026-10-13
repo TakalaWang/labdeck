@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Inbox, Trash2, UserCheck } from 'lucide-react'
+import { Gpu, Inbox, Trash2, Undo2, UserCheck, UserPlus } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Link } from '@/lib/router'
 import { toast } from 'sonner'
 
 import { AssignHostPicker, PersonPicker } from '@/components/assign-hosts'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Hint, IconButton } from '@/components/hint'
 import { needsText } from '@/components/needs-fields'
 import { PageHeader, Section } from '@/components/page'
 import { EmptyState, QueryState, SkeletonRows } from '@/components/states'
@@ -160,8 +161,26 @@ function RequestCard({ r }: { r: AccountRequest }) {
   const s = requestStatus(r)
   const member = r.kind === 'hosts'
   const what = member ? '主機申請' : '登記'
+  const kind = member ? '既有成員申請更多 GPU' : '新生登記'
+  const KindIcon = member ? Gpu : UserPlus
   return (
-    <li className="rounded-lg border bg-card p-4" data-testid={`request-${r.id}`}>
+    <li className="flex gap-3 rounded-lg border bg-card p-4" data-testid={`request-${r.id}`}>
+      <Hint label={kind}>
+        <span
+          role="img"
+          aria-label={kind}
+          tabIndex={0}
+          data-testid={`request-kind-${r.id}`}
+          data-kind={r.kind}
+          className={cn(
+            'flex size-9 shrink-0 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+            member ? 'bg-accent text-accent-foreground' : 'bg-ok-soft text-ok-ink',
+          )}
+        >
+          <KindIcon className="size-4.5" aria-hidden="true" />
+        </span>
+      </Hint>
+      <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2">
@@ -172,7 +191,7 @@ function RequestCard({ r }: { r: AccountRequest }) {
             ) : (
               <span className="text-base font-semibold">{r.name ?? r.username}</span>
             )}
-            <Pill tone={member ? 'info' : 'neutral'}>{member ? '既有成員申請主機' : '新成員登記'}</Pill>
+            <span className="text-xs text-muted-foreground">{member ? '加 GPU' : '新生'}</span>
             {r.status !== 'pending' && <Pill tone={s.tone}>{s.label}</Pill>}
           </p>
           <p className="mt-0.5 text-sm text-muted-foreground">
@@ -185,9 +204,9 @@ function RequestCard({ r }: { r: AccountRequest }) {
           <div className="flex flex-wrap gap-2">
             <ConfirmDialog
               trigger={
-                <Button variant="ghost" size="sm" className="text-muted-foreground" title="不通知對方，直接刪除這筆（重複、誤送、不認識的人）">
-                  <Trash2 /> 移除
-                </Button>
+                <IconButton label="移除" tooltip="移除（不通知對方：重複、誤送、不認識的人）" className="text-muted-foreground">
+                  <Trash2 />
+                </IconButton>
               }
               title={`移除 ${r.name ?? r.username} 的${what}？`}
               description={
@@ -200,7 +219,11 @@ function RequestCard({ r }: { r: AccountRequest }) {
               onConfirm={() => remove.mutateAsync()}
             />
             <ConfirmDialog
-              trigger={<Button variant="outline" size="sm" title="通知對方（可附原因），對方可修改後重新送出">退回</Button>}
+              trigger={
+                <IconButton label="退回" tooltip="退回（通知對方，可附原因）" className="text-muted-foreground">
+                  <Undo2 />
+                </IconButton>
+              }
               title={`退回 ${r.name ?? r.username} 的${what}？`}
               description="對方會在網頁上看到「已退回」與原因，並收到退回通知信（有設定 Email 時）；可以修改後重新送出。不想通知對方時改用「移除」。"
               confirmLabel="退回"
@@ -220,7 +243,7 @@ function RequestCard({ r }: { r: AccountRequest }) {
             </ConfirmDialog>
             {!open && (
               <Button size="sm" onClick={() => setOpen(true)}>
-                <UserCheck /> 指派…
+                <UserCheck /> 指派
               </Button>
             )}
           </div>
@@ -287,6 +310,7 @@ function RequestCard({ r }: { r: AccountRequest }) {
         )}
       </dl>
       {open && <AssignPanel r={r} onClose={() => setOpen(false)} />}
+      </div>
     </li>
   )
 }
@@ -297,7 +321,14 @@ export default function AdminRequests() {
     <>
       <PageHeader
         title="待指派"
-        description="新成員登記與既有成員的主機申請。建立或連結帳號、挑選主機後，每台主機排一個只動這個帳號的工作（不需預覽）。指派不寄信，請自行告知對方；登記的「預計使用到」只供參考，帳號到期日在人員頁設定。不處理的：「退回」會通知對方並附原因，「移除」直接刪除、不通知（重複、誤送、不認識的人）。"
+        info={
+          <div className="grid gap-2">
+            <p className="font-medium">已登入並登記、等你分配主機的人；按「指派」就會建立帳號，這不是審核。</p>
+            <p className="text-muted-foreground">
+              每台主機排一個只動這個帳號的工作，不需預覽；系統不寄信，請自行告知對方。不指派時：「退回」會通知對方並附原因，「移除」直接刪除、不通知。
+            </p>
+          </div>
+        }
       />
       <QueryState query={q} skeleton={<SkeletonRows rows={5} />}>
         {(rows) => {

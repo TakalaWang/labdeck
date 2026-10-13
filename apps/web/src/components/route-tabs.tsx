@@ -56,18 +56,18 @@ export function RouteTabs({ tabs, active, label, className }: { tabs: TabDef[]; 
 }
 
 /**
- * A section page: one header (title, description, actions), the tab row, then the active tab's view. The views
+ * A section page: one header (title, actions), the tab row, then the active tab's view. The views
  * keep their own <PageHeader>; inside a tab it renders as a compact toolbar (TabContext) instead of a second h1.
  */
 export function TabbedPage({
   title,
-  description,
+  info,
   actions,
   tabs,
   render,
 }: {
   title: string
-  description?: ReactNode
+  info?: ReactNode
   actions?: ReactNode
   tabs: TabDef[]
   render: (tab: string) => ReactNode
@@ -76,7 +76,7 @@ export function TabbedPage({
   const current = tabs.find((t) => t.id === active)
   return (
     <>
-      <PageHeader title={title} docTitle={current ? `${current.label} · ${title}` : title} description={description} actions={actions}>
+      <PageHeader title={title} docTitle={current && current.label !== title ? `${current.label} · ${title}` : title} info={info} actions={actions}>
         <RouteTabs tabs={tabs} active={active} label={`${title}分頁`} />
       </PageHeader>
       <TabContext.Provider value={true}>

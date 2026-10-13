@@ -103,7 +103,7 @@ function Editor({ data }: { data: AdminGuide }) {
   const m = useMutation({
     mutationFn: (source: string) => api.put<AdminGuide>('/api/admin/guide', { source }),
     onSuccess: (g) => {
-      toast.success(g.is_default ? '已儲存（與預設內容相同，之後會跟著預設內容更新）' : '已儲存新成員指南')
+      toast.success(g.is_default ? '已儲存（與預設內容相同，之後會跟著預設內容更新）' : '已儲存說明中心')
       setText(g.source)
       setSaved(g.source)
       qc.setQueryData(['admin-guide'], g)
@@ -216,7 +216,7 @@ export default function AdminGuidePage() {
   const q = useQuery({ queryKey: ['admin-guide'], queryFn: () => api.get<AdminGuide>('/api/admin/guide') })
   return (
     <>
-      <PageHeader title="編輯新成員指南" description="上半部所有已登入的人（含尚未開通的申請者）都看得到；內部資訊請放最下方的「僅限實驗室成員」。儲存會記錄在稽核紀錄。" />
+      <PageHeader title="說明中心編輯" info="上半部所有已登入的人（含尚未開通的申請者）都看得到；內部資訊請放最下方的「僅限實驗室成員」。儲存會記錄在稽核紀錄。" />
       <QueryState query={q} skeleton={<SkeletonRows rows={10} />}>
         {(g) => (
           <div className="grid gap-8">

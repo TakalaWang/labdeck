@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import AnimatedProgressBar from '@/components/smoothui/animated-progress-bar'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtPct } from '@/lib/format'
 import { JOB_STATUS, levelTone, TONE_COLOR, type Tone } from '@/lib/labels'
 import type { JobStatus } from '@/lib/types'
@@ -53,21 +54,28 @@ export function JobStatusBadge({ status, className, testId }: { status: JobStatu
 
 export type DotState = 'up' | 'down' | 'unknown'
 
-export function StatusDot({ state, className }: { state: DotState; className?: string }) {
-  const label = state === 'up' ? '在線' : state === 'down' ? '離線' : '無監控資料'
+export const DOT_LABEL: Record<DotState, string> = { up: '在線', down: '離線', unknown: '無監控資料' }
+
+/** Online / offline as a colored dot; the word is its accessible name and its tooltip. */
+export function StatusDot({ state, className, label = DOT_LABEL[state] }: { state: DotState; className?: string; label?: string }) {
   return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      className={cn(
-        'inline-block size-2 shrink-0 rounded-full',
-        state === 'up' && 'bg-ok',
-        state === 'down' && 'bg-destructive',
-        state === 'unknown' && 'bg-muted-foreground/40',
-        className,
-      )}
-    />
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="img"
+          aria-label={label}
+          data-state={state}
+          className={cn(
+            'inline-block size-2 shrink-0 rounded-full',
+            state === 'up' && 'bg-ok',
+            state === 'down' && 'bg-destructive',
+            state === 'unknown' && 'bg-muted-foreground/40',
+            className,
+          )}
+        />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 

@@ -11,7 +11,7 @@ import { JobStatusBadge } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
-import { JOB_KIND, JOB_LIVE } from '@/lib/labels'
+import { JOB_LIVE } from '@/lib/labels'
 import type { JobDetail } from '@/lib/types'
 
 /** Monospace log block; sticks to the bottom while new output arrives if already scrolled there. */
@@ -100,7 +100,6 @@ export default function AdminJob() {
                   <JobStatusBadge status={j.status} testId="job-status" className="text-sm" />
                 </span>
               }
-              description={`${JOB_KIND[j.kind] ?? j.kind}${live ? ' · 每 3 秒自動更新' : ''}`}
               actions={
                 <>
                   {rerunnable && (
@@ -186,7 +185,7 @@ export default function AdminJob() {
               ]}
             />
             {j.check_output && (
-              <Section title="預檢輸出" description="ansible-playbook --check --diff">
+              <Section title="預檢輸出" info="ansible-playbook --check --diff 的輸出">
                 <LogBlock label="預檢輸出" text={j.check_output} live={false} />
               </Section>
             )}

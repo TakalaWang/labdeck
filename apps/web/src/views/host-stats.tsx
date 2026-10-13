@@ -7,12 +7,13 @@ import { AnimatedNumber } from '@/components/animated-number'
 import { RankBarChart } from '@/components/charts'
 import { PageHeader, Section, TableWrap } from '@/components/page'
 import { EmptyState, QueryState, SkeletonRows } from '@/components/states'
+import { IconButton } from '@/components/hint'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import { fmtNum, lastMonth } from '@/lib/format'
+import { fmtNum } from '@/lib/format'
 import type { GpuMonthly } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -49,7 +50,7 @@ function RankTable({ rows, keyLabel, total }: { rows: { key: string; gpu_hours: 
   )
 }
 
-function Report({ data, onThisMonth }: { data: GpuMonthly; onThisMonth?: () => void }) {
+function Report({ data, current }: { data: GpuMonthly; current: boolean }) {
   const byUser = useMemo(() => [...data.by_user].sort((a, b) => b.gpu_hours - a.gpu_hours), [data.by_user])
   const byHost = useMemo(() => [...data.by_host].sort((a, b) => b.gpu_hours - a.gpu_hours), [data.by_host])
   const detail = useMemo(() => [...data.by_user_host].sort((a, b) => b.gpu_hours - a.gpu_hours), [data.by_user_host])
@@ -58,16 +59,7 @@ function Report({ data, onThisMonth }: { data: GpuMonthly; onThisMonth?: () => v
   if (byUser.length === 0 && byHost.length === 0) {
     return (
       <EmptyState title={`${data.month} 沒有 GPU 使用紀錄`}>
-        {onThisMonth ? (
-          <>
-            上個月沒有任何 GPU 使用紀錄（可能是監控在那之後才開始）。
-            <Button variant="outline" size="sm" className="mt-3" onClick={onThisMonth} data-testid="monthly-this-month">
-              看本月到目前為止
-            </Button>
-          </>
-        ) : (
-          '可能是監控資料尚未涵蓋這個月份。'
-        )}
+        {current ? '這個月到目前為止還沒有人使用 GPU。' : '可能是監控資料尚未涵蓋這個月份。'}
       </EmptyState>
     )
   }
@@ -88,7 +80,7 @@ function Report({ data, onThisMonth }: { data: GpuMonthly; onThisMonth?: () => v
         </div>
       </div>
       <div className="grid gap-8 xl:grid-cols-2">
-        <Section title="依使用者" className="mt-0">
+        <Section title="個人排行" className="mt-0">
           <div className="mb-3 rounded-lg border bg-card p-3">
             <RankBarChart data={byUser.slice(0, 20)} labelKey="user" valueKey="gpu_hours" format={hours} ariaLabel="各使用者 GPU 小時" />
           </div>
@@ -134,13 +126,17 @@ function Report({ data, onThisMonth }: { data: GpuMonthly; onThisMonth?: () => v
   )
 }
 
-export default function GpuMonthlyPage() {
+/** 主機 → 使用統計: GPU hours per person and per host, this month so far by default (?month= for past months). */
+export default function UsageStats() {
   const [params, setParams] = useSearchParams()
-  const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : lastMonth()
+  const current = new Date()
+  const thisMonth = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}`
+  const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : thisMonth
   const setMonth = (m: string) => {
     if (!/^\d{4}-\d{2}$/.test(m)) return
-    const next = new URLSearchParams(params) // keep ?tab=monthly
-    next.set('month', m)
+    const next = new URLSearchParams(params) // keep ?tab=stats
+    if (m === thisMonth) next.delete('month')
+    else next.set('month', m)
     setParams(next, { replace: true })
   }
   const q = useQuery({
@@ -149,20 +145,18 @@ export default function GpuMonthlyPage() {
     placeholderData: keepPreviousData,
     staleTime: 300_000,
   })
-  const current = new Date()
-  const thisMonth = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}`
 
   return (
     <>
       <PageHeader
-        title="GPU 月報"
-        description="同一使用者在同一張卡上的多個程序只計一次，每分鐘取樣。"
+        title="使用統計"
+        info="GPU 小時：每分鐘取樣一次，同一個人在同一張卡上的多個程序只算一次。這個月的數字算到現在為止。"
         actions={
-          <Button variant="outline" size="sm" asChild>
+          <IconButton label="下載 CSV" variant="outline" asChild>
             <a href={`/api/metrics/gpu-monthly.csv?month=${month}`} download>
-              <Download /> 下載 CSV
+              <Download />
             </a>
-          </Button>
+          </IconButton>
         }
       >
         <div className="flex items-center gap-2">
@@ -176,11 +170,12 @@ export default function GpuMonthlyPage() {
           <Button variant="outline" size="icon" aria-label="下個月" disabled={month >= thisMonth} onClick={() => setMonth(shift(month, 1))}>
             <ChevronRight />
           </Button>
+          {month === thisMonth && <span className="text-xs text-muted-foreground" data-testid="month-to-date">本月到今天</span>}
         </div>
       </PageHeader>
       <div className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
         <QueryState query={q} skeleton={<SkeletonRows rows={10} />}>
-          {(data) => <Report data={data} onThisMonth={data.month === lastMonth() ? () => setMonth(thisMonth) : undefined} />}
+          {(data) => <Report data={data} current={data.month === thisMonth} />}
         </QueryState>
       </div>
     </>

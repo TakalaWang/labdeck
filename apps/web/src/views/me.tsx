@@ -1,24 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Hourglass, KeyRound, ShieldAlert, TriangleAlert } from 'lucide-react'
+import { Ban, CircleCheck, CircleX, Hourglass, KeyRound, Lock, ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { Link } from '@/lib/router'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyBlock, CopyButton } from '@/components/copy-button'
-import { NeedsFields, emptyNeeds, needsOf, needsText, type NeedsDraft } from '@/components/needs-fields'
+import { IconButton, StatusMark } from '@/components/hint'
 import { NotifySettingsSection } from '@/components/notify-settings'
 import { PageHeader, Section, TableWrap } from '@/components/page'
 import { EmptyState, QueryState, SkeletonRows } from '@/components/states'
-import { Pill } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
-import { daysUntil, fmtBytes, fmtCores, fmtDate, fmtDateTime, fmtNum, fmtRelative } from '@/lib/format'
-import { ROLE_LABEL, requestStatus } from '@/lib/labels'
-import type { AccountRequest, HostRequestPage, Me as MeT, MyAccount, MyUsage, Needs, SshKey } from '@/lib/types'
+import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from '@/lib/format'
+import type { Me as MeT, MyAccount, SshKey } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 /**
@@ -75,16 +73,18 @@ function SetupNotice({ state }: { state: 'pending' | 'failed' }) {
   )
 }
 
-function accountState(a: MyAccount) {
-  if (a.desired === 'locked') return <Pill tone="muted">已停用</Pill>
-  if (a.desired === 'absent') return <Pill tone="muted">已刪除</Pill>
+/** An account's state as an icon: 可使用、建立中、開通失敗、已鎖定、已停用、已刪除 (the words in the tooltip). */
+function AccountState({ a }: { a: MyAccount }) {
+  const t = `account-state-${a.host}`
+  if (a.desired === 'locked') return <StatusMark icon={Ban} tone="muted" label="已停用" testId={t} />
+  if (a.desired === 'absent') return <StatusMark icon={Trash2} tone="muted" label="已刪除" testId={t} />
   if (!a.exists) {
-    if (a.job_status === 'failed' || a.job_status === 'check_failed') return <Pill tone="crit">開通失敗</Pill>
-    if (a.job_status === 'ok') return <Pill tone="ok">已建立</Pill>
-    return <Pill tone="warn">建立中</Pill>
+    if (a.job_status === 'failed' || a.job_status === 'check_failed') return <StatusMark icon={CircleX} tone="crit" label="開通失敗" testId={t} />
+    if (a.job_status === 'ok') return <StatusMark icon={CircleCheck} tone="ok" label="已建立" testId={t} />
+    return <StatusMark icon={Hourglass} tone="warn" label="建立中" testId={t} />
   }
-  if (a.locked) return <Pill tone="crit">已鎖定</Pill>
-  return <Pill tone="ok">可使用</Pill>
+  if (a.locked) return <StatusMark icon={Lock} tone="crit" label="已鎖定" testId={t} />
+  return <StatusMark icon={CircleCheck} tone="ok" label="可使用" testId={t} />
 }
 
 /** A ~/.ssh/config block for the open accounts, so `ssh gpu01` works (key login once a key is added). */
@@ -158,8 +158,10 @@ function Keys({ keys }: { keys: SshKey[] }) {
                 <TableHead>指紋</TableHead>
                 <TableHead>註解</TableHead>
                 <TableHead>新增時間</TableHead>
-                <TableHead>狀態</TableHead>
-                <TableHead className="w-20">
+                <TableHead className="w-10">
+                  <span className="sr-only">狀態</span>
+                </TableHead>
+                <TableHead className="w-10">
                   <span className="sr-only">動作</span>
                 </TableHead>
               </TableRow>
@@ -171,14 +173,20 @@ function Keys({ keys }: { keys: SshKey[] }) {
                   <TableCell className="font-mono text-xs">{k.fingerprint}</TableCell>
                   <TableCell className="max-w-48 truncate">{k.comment || '—'}</TableCell>
                   <TableCell title={fmtDateTime(k.added_at)}>{fmtDate(k.added_at)}</TableCell>
-                  <TableCell>{k.state === 'active' ? <Pill tone="ok">有效</Pill> : <Pill tone="muted">已撤銷</Pill>}</TableCell>
+                  <TableCell>
+                    {k.state === 'active' ? (
+                      <StatusMark icon={KeyRound} tone="ok" label="有效" />
+                    ) : (
+                      <StatusMark icon={Ban} tone="muted" label="已撤銷" />
+                    )}
+                  </TableCell>
                   <TableCell>
                     {k.state === 'active' && (
                       <ConfirmDialog
                         trigger={
-                          <Button variant="destructive" size="sm">
-                            撤銷
-                          </Button>
+                          <IconButton label={`撤銷金鑰 ${k.comment || k.fingerprint}`} tooltip="撤銷" className="text-destructive hover:text-destructive">
+                            <Trash2 />
+                          </IconButton>
                         }
                         title="撤銷這把 SSH 金鑰？"
                         description={
@@ -224,192 +232,7 @@ function Keys({ keys }: { keys: SshKey[] }) {
   )
 }
 
-/** 申請使用其他主機: needs only, one pending request at a time; an admin picks the hosts on 待指派. */
-function HostRequest() {
-  const qc = useQueryClient()
-  const q = useQuery({ queryKey: ['me', 'host-requests'], queryFn: () => api.get<HostRequestPage>('/api/me/host-requests') })
-  const [needs, setNeeds] = useState<NeedsDraft>(emptyNeeds)
-  const m = useMutation({
-    mutationFn: (body: Needs) => api.post<AccountRequest>('/api/me/host-requests', body),
-    onSuccess: () => {
-      toast.success('已送出申請。助教指派後會通知你，也可以隨時回到我的帳號查看')
-      setNeeds(emptyNeeds)
-      void qc.invalidateQueries({ queryKey: ['me', 'host-requests'] })
-    },
-  })
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    m.mutate(needsOf(needs))
-  }
-  return (
-    <QueryState query={q} skeleton={<SkeletonRows rows={3} />}>
-      {(d) => (
-        <div className="grid gap-4">
-          {d.requests.length > 0 && (
-            <TableWrap>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>申請時間</TableHead>
-                    <TableHead>需求</TableHead>
-                    <TableHead>狀態</TableHead>
-                    <TableHead>指派的主機</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {d.requests.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell>{fmtDateTime(r.created_at)}</TableCell>
-                      <TableCell className="max-w-72 truncate" title={r.purpose}>
-                        {needsText(r)}
-                        {r.until && <span className="text-muted-foreground"> · 到 {fmtDate(r.until)}</span>}
-                      </TableCell>
-                      <TableCell className="max-w-64 whitespace-normal">
-                        <Pill tone={requestStatus(r).tone}>{requestStatus(r).label}</Pill>
-                        {r.reject_reason && <span className="ml-2 text-xs text-muted-foreground">原因：{r.reject_reason}</span>}
-                      </TableCell>
-                      <TableCell>{r.hosts.join('、') || '—'}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableWrap>
-          )}
-          {!d.can_request ? (
-            <p data-testid="host-request-pending" className="rounded-lg border bg-muted/40 px-4 py-3 text-sm">
-              你的申請正在等待助教指派。助教指派後會通知你，也可以隨時回到我的帳號查看。
-            </p>
-          ) : (
-            <form onSubmit={submit} className="grid max-w-3xl gap-4" aria-label="申請使用其他主機">
-              <NeedsFields value={needs} onChange={setNeeds} />
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={m.isPending}>
-                  {m.isPending ? '送出中…' : '送出申請'}
-                </Button>
-                <span className="text-xs text-muted-foreground">助教依需求挑選主機；帳號名稱與 SSH 金鑰沿用現有的。</span>
-              </div>
-            </form>
-          )}
-        </div>
-      )}
-    </QueryState>
-  )
-}
-
-function Usage({ username }: { username: string }) {
-  const q = useQuery({ queryKey: ['me', 'usage'], queryFn: () => api.get<MyUsage>('/api/me/usage'), refetchInterval: 15_000 })
-  return (
-    <QueryState query={q} skeleton={<SkeletonRows rows={3} />}>
-      {(u) => (
-        <div className="grid gap-6 xl:grid-cols-2">
-          <div>
-            <h3 className="mb-2 text-sm font-medium">CPU / 記憶體</h3>
-            {u.cpu_mem.length === 0 ? (
-              <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-                目前沒有執行中的程序。
-              </p>
-            ) : (
-              <TableWrap>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>主機</TableHead>
-                      <TableHead className="text-right">CPU</TableHead>
-                      <TableHead className="text-right">記憶體</TableHead>
-                      <TableHead className="text-right">程序</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {u.cpu_mem.map((r) => (
-                      <TableRow key={r.host}>
-                        <TableCell>
-                          <Link to={`/hosts/${encodeURIComponent(r.host)}?tab=users`} className="hover:underline">
-                            {r.host}
-                          </Link>
-                        </TableCell>
-                        <TableCell className="num text-right">{fmtCores(r.cpu_cores)}</TableCell>
-                        <TableCell className="num text-right">{fmtBytes(r.mem_bytes)}</TableCell>
-                        <TableCell className="num text-right">{fmtNum(r.processes)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableWrap>
-            )}
-            <p className="mt-2 text-xs text-muted-foreground">
-              <Link to={`/usage?tab=cpu&q=${encodeURIComponent(username)}`} className="text-primary hover:underline">
-                與主機上其他使用者比較
-              </Link>
-            </p>
-          </div>
-          <div>
-            <h3 className="mb-2 text-sm font-medium">正在執行的 GPU 程序</h3>
-            {u.gpu_processes.length === 0 ? (
-              <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-                目前沒有使用 GPU。<Link to="/usage?tab=gpu&idle=1" className="ml-1 text-primary hover:underline">找閒置的卡</Link>
-              </p>
-            ) : (
-              <TableWrap>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>主機</TableHead>
-                      <TableHead className="text-right">GPU</TableHead>
-                      <TableHead className="text-right">PID</TableHead>
-                      <TableHead>程式</TableHead>
-                      <TableHead className="text-right">記憶體</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {u.gpu_processes.map((p) => (
-                      <TableRow key={`${p.host}:${p.gpu}:${p.pid}`}>
-                        <TableCell>{p.host}</TableCell>
-                        <TableCell className="num text-right">#{p.gpu}</TableCell>
-                        <TableCell className="num text-right">{p.pid}</TableCell>
-                        <TableCell className="font-mono text-xs">{p.comm}</TableCell>
-                        <TableCell className="num text-right">{fmtBytes(p.mem_bytes)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableWrap>
-            )}
-          </div>
-          <div>
-            <h3 className="mb-2 text-sm font-medium">磁碟用量</h3>
-            {u.disk.length === 0 ? (
-              <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">尚無掃描資料。</p>
-            ) : (
-              <TableWrap>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>主機</TableHead>
-                      <TableHead>路徑</TableHead>
-                      <TableHead className="text-right">用量</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {[...u.disk]
-                      .sort((a, b) => b.bytes - a.bytes)
-                      .map((d) => (
-                        <TableRow key={`${d.host}:${d.path}`}>
-                          <TableCell>{d.host}</TableCell>
-                          <TableCell className="font-mono text-xs">{d.path}</TableCell>
-                          <TableCell className="num text-right">{fmtBytes(d.bytes)}</TableCell>
-                        </TableRow>
-                      ))}
-                  </TableBody>
-                </Table>
-              </TableWrap>
-            )}
-          </div>
-        </div>
-      )}
-    </QueryState>
-  )
-}
-
+/** 我的帳號: the temp password, my hosts with their ssh commands, SSH keys and notification settings. */
 export default function Me() {
   // GET /api/me changes nothing: the temp password stays until 「我已記下」; poll while accounts are being created
   const q = useQuery({
@@ -422,57 +245,57 @@ export default function Me() {
     <QueryState query={q} skeleton={<SkeletonRows rows={8} />}>
       {(me) => (
         <>
-          <PageHeader
-            title="我的帳號"
-            actions={
-              <Button asChild size="sm" variant="outline">
-                <Link to="/guide">
-                  <BookOpen /> 新成員指南
-                </Link>
-              </Button>
-            }
-            description={
-              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="font-mono">{me.person.username}</span>
-                <Pill tone="muted">{ROLE_LABEL[me.person.role]}</Pill>
-                <span>
-                  實驗室帳號到期：<Expiry date={me.person.expires_at} />
-                </span>
-              </span>
-            }
-          />
+          <PageHeader title="我的帳號" />
           {me.temp_password ? <TempPassword value={me.temp_password} /> : me.account_setup && <SetupNotice state={me.account_setup} />}
 
-          <Section title="主機帳號" description="所有主機使用同一個帳號名稱與 UID。">
+          <dl className="mb-8 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-card px-4 py-3 text-sm" data-testid="me-summary">
+            <div className="flex items-center gap-2">
+              <dt className="sr-only">帳號</dt>
+              <dd className="font-mono text-base font-medium">{me.person.username}</dd>
+              {me.person.role === 'admin' && <StatusMark icon={ShieldCheck} tone="info" label="管理員" />}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <dt className="text-muted-foreground">到期</dt>
+              <dd>
+                <Expiry date={me.person.expires_at} />
+              </dd>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <dt className="text-muted-foreground">UID</dt>
+              <dd className="num">{me.accounts.find((a) => a.uid != null)?.uid ?? '—'}</dd>
+            </div>
+          </dl>
+
+          <Section title="我的主機" info="所有主機使用同一個帳號名稱與 UID。第一次登入請用終端機 ssh 並輸入臨時密碼後改密碼。">
             {me.accounts.length === 0 ? (
               <EmptyState title="尚未開通任何主機" className="py-6">
-                請聯絡網管開通需要的主機。
+                到「申請」填寫需求，助教會為你開通主機。
               </EmptyState>
             ) : (
               <TableWrap>
-                <Table>
+                <Table data-testid="my-hosts">
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10">
+                        <span className="sr-only">狀態</span>
+                      </TableHead>
                       <TableHead>主機</TableHead>
-                      <TableHead>帳號</TableHead>
-                      <TableHead className="text-right">UID</TableHead>
-                      <TableHead>狀態</TableHead>
                       <TableHead>連線</TableHead>
-                      <TableHead>主機上的到期日</TableHead>
-                      <TableHead>最後活動</TableHead>
+                      <TableHead className="hidden md:table-cell">主機上的到期日</TableHead>
+                      <TableHead className="hidden sm:table-cell">最後活動</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {me.accounts.map((a) => (
                       <TableRow key={a.host}>
                         <TableCell>
+                          <AccountState a={a} />
+                        </TableCell>
+                        <TableCell>
                           <Link to={`/hosts/${encodeURIComponent(a.host)}`} className="font-medium hover:underline">
                             {a.host}
                           </Link>
                         </TableCell>
-                        <TableCell className="font-mono">{a.username}</TableCell>
-                        <TableCell className="num text-right">{a.uid ?? '—'}</TableCell>
-                        <TableCell>{accountState(a)}</TableCell>
                         <TableCell>
                           {a.address && a.desired === 'present' ? (
                             <span className="inline-flex items-center gap-1">
@@ -485,10 +308,12 @@ export default function Me() {
                             <span className="text-muted-foreground">—</span>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden md:table-cell">
                           <Expiry date={a.expires} />
                         </TableCell>
-                        <TableCell title={fmtDateTime(a.last_active)}>{fmtRelative(a.last_active)}</TableCell>
+                        <TableCell className="hidden sm:table-cell" title={fmtDateTime(a.last_active)}>
+                          {fmtRelative(a.last_active)}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -498,19 +323,11 @@ export default function Me() {
             <SshConfigHint accounts={me.accounts} />
           </Section>
 
-          <Section id="host-request" title="申請使用其他主機" description="填寫需求，助教會挑選合適的主機並自動開通。">
-            <HostRequest />
-          </Section>
-
           <Section title="SSH 金鑰">
             <Keys keys={me.keys} />
           </Section>
 
           <NotifySettingsSection />
-
-          <Section title="我的用量">
-            <Usage username={me.person.username} />
-          </Section>
         </>
       )}
     </QueryState>

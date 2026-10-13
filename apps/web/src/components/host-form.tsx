@@ -89,7 +89,7 @@ export function HostForm({
       <div className="grid gap-3 sm:grid-cols-3">
         {!editing && field('name', '名稱', { required: true, maxLength: 63, pattern: '[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}', placeholder: 'gpu01' })}
         {field('address', '位址', { required: true, maxLength: 253, placeholder: '192.0.2.11 或 DNS 名稱' })}
-        {field('group', '群組', { required: true, maxLength: 32, pattern: '[A-Za-z][A-Za-z0-9_]{0,31}', placeholder: 'gpu' })}
+        {field('group', '區域', { required: true, maxLength: 32, pattern: '[A-Za-z][A-Za-z0-9_]{0,31}', placeholder: 'gpu' })}
       </div>
       <div className="flex items-start gap-2">
         <Checkbox

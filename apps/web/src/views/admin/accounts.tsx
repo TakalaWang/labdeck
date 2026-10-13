@@ -172,7 +172,7 @@ export default function AdminAccounts() {
 
   return (
     <>
-      <PageHeader title="主機帳號" description="各主機上實際存在的帳號（UID 1000–65533），與 portal 期望狀態比對。">
+      <PageHeader title="主機帳號" info="各主機上實際存在的帳號（UID 1000–65533），與 portal 期望狀態比對。">
         <div className="max-w-full self-start overflow-x-auto overflow-y-hidden">
           <AnimatedTabs
             ariaLabel="帳號分類"

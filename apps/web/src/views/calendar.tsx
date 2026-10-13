@@ -261,7 +261,6 @@ export default function CalendarPage() {
     <>
       <PageHeader
         title="維護日曆"
-        description="公告與主機維護。"
         actions={
           <>
             <div className="flex items-center gap-1">
@@ -308,7 +307,7 @@ export default function CalendarPage() {
         )}
       </QueryState>
 
-      <Section title="訂閱到行事曆" description="Google 日曆、Apple 行事曆、Outlook 以「從網址新增／訂閱」加入，約每小時更新。">
+      <Section title="訂閱到行事曆" info="Google 日曆、Apple 行事曆、Outlook 以「從網址新增／訂閱」加入，約每小時更新。">
         <div className="grid max-w-3xl gap-2">
           {q.data && <CopyBlock text={q.data.subscribe_url} label="複製訂閱網址" />}
           <p className="text-xs text-muted-foreground">

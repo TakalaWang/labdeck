@@ -1,24 +1,23 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { RefreshCw, Search } from 'lucide-react'
+import { RefreshCw, Search, ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from '@/lib/router'
 
+import { IconButton, StatusMark } from '@/components/hint'
 import { PageHeader, TableWrap } from '@/components/page'
 import { RemovePersonDialog } from '@/components/remove-person'
 import { SortHead } from '@/components/sort-head'
 import { EmptyState, QueryState, SkeletonRows } from '@/components/states'
-import { Pill } from '@/components/status'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useJobToast } from '@/hooks/use-job-toast'
 import { useSort } from '@/hooks/use-sort'
 import { api } from '@/lib/api'
 import { daysUntil, fmtDate } from '@/lib/format'
-import { ROLE_LABEL, personStatus } from '@/lib/labels'
+import { ROLE_LABEL } from '@/lib/labels'
 import type { JobIdMaybe, Person } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { PromoteButton } from '@/views/admin/person'
+import { PersonState, PromoteButton } from '@/views/admin/person'
 
 type View = 'current' | 'removed'
 
@@ -82,7 +81,7 @@ function PeopleTable({ people }: { people: Person[] }) {
                 {head('uid', 'UID', 'right')}
                 {head('hosts_count', '主機數', 'right')}
                 {head('expires_at', '到期')}
-                {view === 'removed' ? head('removed_at', '移除日期') : <TableHead className="w-20"><span className="sr-only">移除</span></TableHead>}
+                {view === 'removed' ? head('removed_at', '移除日期') : <TableHead className="w-20"><span className="sr-only">動作</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -98,22 +97,24 @@ function PeopleTable({ people }: { people: Person[] }) {
                     <TableCell>{p.name || '—'}</TableCell>
                     <TableCell className="max-w-56 truncate">{p.email || '—'}</TableCell>
                     <TableCell>
-                      {p.role === 'admin' ? (
-                        <Pill tone="info">{ROLE_LABEL.admin}</Pill>
-                      ) : (
-                        <span className="flex items-center gap-2">
-                          {ROLE_LABEL.member}
-                          <PromoteButton p={p} />
-                        </span>
-                      )}
+                      {p.role === 'admin' ? <StatusMark icon={ShieldCheck} tone="info" label={ROLE_LABEL.admin} testId={`role-${p.username}`} /> : <span className="text-muted-foreground">{ROLE_LABEL.member}</span>}
                     </TableCell>
                     <TableCell>
-                      <Pill tone={personStatus(p).tone}>{personStatus(p).label}</Pill>
+                      <PersonState p={p} />
                     </TableCell>
                     <TableCell className="num text-right">{p.uid ?? '—'}</TableCell>
                     <TableCell className="num text-right">{p.hosts_count}</TableCell>
                     <TableCell className={cn(d !== null && d <= 30 && p.status === 'active' && 'font-medium text-warn-ink')}>{fmtDate(p.expires_at)}</TableCell>
-                    <TableCell className="text-right">{p.removed_at ? fmtDate(p.removed_at) : <RemovePersonDialog p={p} compact />}</TableCell>
+                    <TableCell className="text-right">
+                      {p.removed_at ? (
+                        fmtDate(p.removed_at)
+                      ) : (
+                        <span className="inline-flex items-center justify-end gap-0.5">
+                          <PromoteButton p={p} compact />
+                          <RemovePersonDialog p={p} compact />
+                        </span>
+                      )}
+                    </TableCell>
                   </TableRow>
                 )
               })}
@@ -133,11 +134,11 @@ export default function AdminPeople() {
     <>
       <PageHeader
         title="人員"
-        description="實驗室成員與其在各主機上的帳號。畢業或離開的成員用「移除」：各主機帳號鎖定或刪除、清除登入身分，紀錄保留在「已移除」。"
+        info="畢業或離開的成員用「移除成員」：各主機帳號鎖定或刪除、清除登入身分，紀錄保留在「已移除」。"
         actions={
-          <Button variant="outline" size="sm" disabled={sync.isPending} onClick={() => sync.mutate()}>
-            <RefreshCw className={cn(sync.isPending && 'animate-spin')} /> 同步全部帳號
-          </Button>
+          <IconButton label="同步全部帳號" variant="outline" disabled={sync.isPending} onClick={() => sync.mutate()}>
+            <RefreshCw className={cn(sync.isPending && 'animate-spin')} />
+          </IconButton>
         }
       />
       <QueryState query={q} skeleton={<SkeletonRows rows={10} />}>

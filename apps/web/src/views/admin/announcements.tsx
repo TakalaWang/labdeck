@@ -90,7 +90,7 @@ function AnnouncementForm() {
             {hostList.data ? (
               <HostPicker
                 legend="影響主機"
-                description="在維護日曆上以「維護」標示；不會關機，也不會執行任何動作。"
+                description="在維護日曆上以「維護」標示，不會對主機做任何事。要關機請到主機管理勾選主機後「排程關機」。"
                 hosts={hostList.data.map((h) => ({ name: h.name, group: h.group }))}
                 value={affected}
                 onChange={setAffected}

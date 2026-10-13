@@ -40,7 +40,8 @@ export default function AdminJobs() {
     <>
       <PageHeader
         title="工作"
-        description={awaiting > 0 ? `${awaiting} 個工作等待確認執行` : 'runner 執行的 ansible 工作，最近 100 筆。'}
+        info="runner 執行的 ansible 工作，最近 100 筆。改變多個帳號或刪除帳號的工作要先看預覽、按「確認執行」才會套用。"
+        actions={awaiting > 0 && <span className="text-sm font-medium text-warn-ink">{awaiting} 個等待確認</span>}
       >
         <div className="max-w-full self-start overflow-x-auto overflow-y-hidden">
           <AnimatedTabs ariaLabel="工作篩選" variant="pill" tabs={FILTERS} activeTab={filter} onChange={setFilter} />

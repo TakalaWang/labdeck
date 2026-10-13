@@ -98,12 +98,6 @@ export function localInputToIso(v: string): string | null {
   return `${v.length === 16 ? `${v}:00` : v}${sign}${oh}:${om}`
 }
 
-/** "YYYY-MM" of the month before `d`. */
-export function lastMonth(d = new Date()): string {
-  const m = new Date(d.getFullYear(), d.getMonth() - 1, 1)
-  return `${m.getFullYear()}-${pad(m.getMonth() + 1)}`
-}
-
 /** Clock label for chart axes depending on the time span. */
 export function fmtAxisTime(epochSec: number, spanSec: number): string {
   const d = new Date(epochSec * 1000)

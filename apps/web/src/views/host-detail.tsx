@@ -1,518 +1,94 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, CircleDashed, DatabaseZap, Gauge, Gpu, HardDrive, Star, Trash2, TriangleAlert, Users } from 'lucide-react'
+import {
+  Activity,
+  ChartLine,
+  CircleCheck,
+  CircleDashed,
+  Gauge,
+  Gpu as GpuIcon,
+  HardDrive,
+  Hourglass,
+  Lock,
+  Moon,
+  Star,
+  Trash2,
+  TriangleAlert,
+  Users,
+  Wrench,
+} from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
+import { Link, useLocation, useNavigate, useParams } from '@/lib/router'
 import { toast } from 'sonner'
 
 import { AddUserToHost, RemoveAccountMenu } from '@/components/account-admin'
 import { TimeSeriesChart, type Series } from '@/components/charts'
-import { ConfirmDialog } from '@/components/confirm-dialog'
-import { CopyBlock } from '@/components/copy-button'
 import { HealthList } from '@/components/health'
-import { HostForm } from '@/components/host-form'
+import { StatusMark } from '@/components/hint'
+import { HostActionsMenu } from '@/components/host-actions'
+import { MonitoringChecklist } from '@/components/monitoring-checklist'
 import { Facts, PageHeader, Section, TableWrap } from '@/components/page'
-import { RouteTabs, type TabDef } from '@/components/route-tabs'
+import { SectionNav, type NavSection } from '@/components/section-nav'
 import AnimatedTabs from '@/components/smoothui/animated-tabs'
 import { EmptyState, ErrorState, QueryState, SkeletonRows } from '@/components/states'
 import { Meter, Pill, StatusDot } from '@/components/status'
-import { LoadNotice, UserLoadTable } from '@/components/user-load'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useJobToast } from '@/hooks/use-job-toast'
 import { api, ApiError } from '@/lib/api'
-import { fmtBytes, fmtBytesShort, fmtDateTime, fmtNum, fmtPct, fmtRate, fmtRelative } from '@/lib/format'
-import { ACCOUNT_IDLE_DAYS } from '@/lib/labels'
+import { dotState, gpuUsers, shortModel } from '@/lib/fleet'
+import { fmtBytes, fmtBytesShort, fmtCores, fmtDateTime, fmtNum, fmtPct, fmtRate, fmtRelative } from '@/lib/format'
+import { ACCOUNT_IDLE_DAYS, levelTone, TONE_COLOR } from '@/lib/labels'
+import { isHeavy, userShares } from '@/lib/load'
 import { useAccess } from '@/lib/session'
 import type {
+  DiskUsage,
+  Filesystem,
+  FilesystemBoard,
+  Gpu,
+  GpuBoard,
   HealthBoard,
   HostAccount,
   HostDetail as HostDetailT,
   HostGpuHours,
-  HostInput,
   HostLoad,
   HostMetrics,
   JobRef,
-  Range,
   SeriesMap,
+  UserLoad,
 } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
-const RANGES: { id: Range; label: string }[] = [
-  { id: '1h', label: '1 小時' },
-  { id: '6h', label: '6 小時' },
-  { id: '24h', label: '24 小時' },
-  { id: '7d', label: '7 天' },
-  { id: '30d', label: '30 天' },
-]
-
-const pct = (v: number) => `${Math.round(v)}%`
-
-const fromMap = (m: SeriesMap, name: (k: string) => string): Series[] =>
-  Object.entries(m)
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
-    .map(([k, points]) => ({ name: name(k), points }))
-
-function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0 rounded-lg border bg-card p-3 sm:p-4">
-      <h3 className="mb-2 text-sm font-medium">{title}</h3>
-      {children}
-    </div>
-  )
-}
-
-type ChartKey = 'cpu' | 'mem' | 'net' | 'disk' | 'gpu' | 'gpuMem'
-
-/** History charts of one host; `show` picks the charts of the current tab. */
-function MetricsPanel({ name, monitored, show, id = 'metrics' }: { name: string; monitored: boolean; show: ChartKey[]; id?: string }) {
-  const [range, setRange] = useState<Range>('6h')
-  const q = useQuery({
-    queryKey: ['metrics', name, range],
-    queryFn: () => api.get<HostMetrics>(`/api/metrics/hosts/${encodeURIComponent(name)}?range=${range}`),
-    enabled: monitored,
-    refetchInterval: range === '1h' ? 30_000 : 60_000,
-    placeholderData: (prev) => prev,
-  })
-
-  const charts = useMemo(() => {
-    const m = q.data
-    if (!m) return null
-    const net: Series[] = [
-      ...fromMap(m.net_rx_bps, (k) => `${k} 接收`),
-      ...fromMap(m.net_tx_bps, (k) => `${k} 傳送`),
-    ]
-    return {
-      cpu: [{ name: 'CPU', points: m.cpu_pct }],
-      mem: [{ name: '記憶體', points: m.mem_pct }],
-      net,
-      disk: fromMap(m.disk_pct, (k) => k),
-      gpu: fromMap(m.gpu_util_pct, (k) => `GPU ${k}`),
-      gpuMem: fromMap(m.gpu_mem_pct, (k) => `GPU ${k}`),
-    }
-  }, [q.data])
-
-  return (
-    <Section
-      id={id}
-      title="歷史圖表"
-      actions={
-        <AnimatedTabs
-          ariaLabel="時間範圍"
-          variant="segment"
-          tabs={RANGES}
-          activeTab={range}
-          onChange={(id) => setRange(id as Range)}
-          className="max-w-full overflow-x-auto overflow-y-hidden"
-        />
-      }
-    >
-      {!monitored ? (
-        <EmptyState title="此主機尚未安裝監控" icon={<Activity className="size-6" />}>
-          管理員安裝監控後，這裡會顯示歷史資料。
-        </EmptyState>
-      ) : q.isError && !q.data ? (
-        <ErrorState error={q.error} onRetry={() => void q.refetch()} />
-      ) : !charts ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          <SkeletonRows rows={5} />
-          <SkeletonRows rows={5} />
-        </div>
-      ) : (
-        <div className={cn('grid gap-3 lg:grid-cols-2 transition-opacity', q.isFetching && q.isPlaceholderData && 'opacity-60')}>
-          {show.includes('cpu') && (
-            <ChartCard title="CPU 使用率">
-              <TimeSeriesChart series={charts.cpu} format={pct} yMax={100} ariaLabel="CPU 使用率" />
-            </ChartCard>
-          )}
-          {show.includes('mem') && (
-            <ChartCard title="記憶體使用率">
-              <TimeSeriesChart series={charts.mem} format={pct} yMax={100} ariaLabel="記憶體使用率" />
-            </ChartCard>
-          )}
-          {show.includes('net') && (
-            <ChartCard title="網路流量">
-              <TimeSeriesChart series={charts.net} format={(v) => fmtRate(v)} tickFormat={(v) => `${fmtBytesShort(v)}/s`} ariaLabel="網路流量（bytes/s）" />
-            </ChartCard>
-          )}
-          {show.includes('disk') && (
-            <ChartCard title="磁碟使用率（各掛載點）">
-              <TimeSeriesChart series={charts.disk} format={pct} yMax={100} ariaLabel="磁碟使用率" />
-            </ChartCard>
-          )}
-          {show.includes('gpu') && charts.gpu.length > 0 && (
-            <ChartCard title="GPU 使用率（各卡）">
-              <TimeSeriesChart series={charts.gpu} format={pct} yMax={100} ariaLabel="GPU 使用率" />
-            </ChartCard>
-          )}
-          {show.includes('gpuMem') && charts.gpuMem.length > 0 && (
-            <ChartCard title="GPU 記憶體使用率（各卡）">
-              <TimeSeriesChart series={charts.gpuMem} format={pct} yMax={100} ariaLabel="GPU 記憶體使用率" />
-            </ChartCard>
-          )}
-        </div>
-      )}
-    </Section>
-  )
-}
-
-/** Who is using this host right now (per-user CPU, RAM and GPUs). */
-function UsersPanel({ name }: { name: string }) {
-  const q = useQuery({
-    queryKey: ['host-users', name],
-    queryFn: () => api.get<HostLoad>(`/api/metrics/hosts/${encodeURIComponent(name)}/users`),
-    refetchInterval: 30_000,
-  })
-  return (
-    <Section
-      id="users"
-      title="使用者用量"
-      description="目前各使用者的 CPU、記憶體與 GPU，每 30 秒更新；超過主機一半 CPU 或記憶體者以黃色標示。"
-      actions={
-        <Link to="/usage?tab=cpu" className="text-sm text-primary hover:underline">
-          所有主機
-        </Link>
-      }
-    >
-      <QueryState query={q} skeleton={<SkeletonRows rows={4} />}>
-        {(h) =>
-          h.users.length === 0 ? (
-            <LoadNotice h={h} />
-          ) : (
-            <TableWrap>
-              <UserLoadTable host={h} users={h.users} />
-            </TableWrap>
-          )
-        }
-      </QueryState>
-    </Section>
-  )
-}
-
-/**
- * 活躍／閒置（同「主機帳號」的閒置天數）／鎖定, plus (admins only) the portal's own states of accounts not (yet) on the
- * host or to be deleted there.
- */
-function accountState(a: HostAccount, isAdmin = true) {
-  if (!isAdmin) {
-    if (a.locked || a.desired === 'locked') return <Pill tone="muted">鎖定</Pill>
-    const quiet = !a.last_active || Date.now() - new Date(a.last_active).getTime() > ACCOUNT_IDLE_DAYS * 86_400_000
-    return quiet ? <Pill tone="muted">閒置</Pill> : <Pill tone="ok">活躍</Pill>
-  }
-  if (a.desired === 'absent') return <Pill tone={a.exists ? 'warn' : 'muted'}>{a.exists ? '待刪除' : '已刪除'}</Pill>
-  if (!a.exists) return <Pill tone={a.desired === 'present' ? 'warn' : 'muted'}>{a.desired === 'present' ? '待建立' : '不存在'}</Pill>
-  if (a.locked || a.desired === 'locked') return <Pill tone={a.desired === 'present' ? 'crit' : 'muted'}>鎖定</Pill>
-  const idle = !a.last_active || Date.now() - new Date(a.last_active).getTime() > ACCOUNT_IDLE_DAYS * 86_400_000
-  return idle ? <Pill tone="muted">閒置</Pill> : <Pill tone="ok">活躍</Pill>
-}
-
-function PrimaryStar({ host, a }: { host: string; a: HostAccount }) {
-  const qc = useQueryClient()
-  const m = useMutation({
-    mutationFn: (primary: boolean) =>
-      api.put(`/api/admin/hosts/${encodeURIComponent(host)}/accounts/${encodeURIComponent(a.username)}/primary`, { primary }),
-    onSuccess: (_, primary) => {
-      toast.success(primary ? `已將 ${a.username} 設為主要使用者` : `已取消 ${a.username} 的主要使用者`)
-      void qc.invalidateQueries({ queryKey: ['host', host] })
-      void qc.invalidateQueries({ queryKey: ['hosts'] })
-    },
-  })
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className="size-7"
-      aria-pressed={a.primary}
-      aria-label={a.primary ? `取消 ${a.username} 的主要使用者` : `將 ${a.username} 設為主要使用者`}
-      title={a.primary ? '取消主要使用者' : '設為主要使用者'}
-      disabled={m.isPending}
-      onClick={() => m.mutate(!a.primary)}
-    >
-      <Star className={cn('size-4', a.primary ? 'fill-warn text-warn' : 'text-muted-foreground')} />
-    </Button>
-  )
-}
-
-/** 使用者: primary users first, then every other account by last activity. */
-function AccountsSection({ host, isAdmin }: { host: HostDetailT; isAdmin: boolean }) {
-  const qc = useQueryClient()
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['host', host.name] })
-  const assigned = new Set(host.accounts.filter((a) => a.managed && a.desired === 'present' && a.person).map((a) => a.person!.id))
-  // members see the accounts that are on the host, not the portal's internal states (待建立、待刪除、未認領)
-  const accounts = isAdmin ? host.accounts : host.accounts.filter((a) => a.exists)
-  const gpu = useQuery({
-    queryKey: ['host-gpu-hours', host.name],
-    queryFn: () => api.get<HostGpuHours>(`/api/metrics/hosts/${encodeURIComponent(host.name)}/gpu-hours`),
-    enabled: host.monitored,
-    staleTime: 10 * 60_000,
-  })
-  const hours = new Map(gpu.data?.users.map((u) => [u.user, u.gpu_hours]))
-  const primary = accounts.filter((a) => a.primary)
-  const others = accounts
-    .filter((a) => !a.primary)
-    .sort((x, y) => (y.last_active ?? '').localeCompare(x.last_active ?? '') || x.username.localeCompare(y.username))
-  // 移除 (鎖定／刪除): never reserved accounts or the bot; nothing left to do for one already deleted
-  const canRemove = (a: HostAccount) => !a.reserved && !(a.desired === 'absent') && (a.exists || (a.managed && !!a.person))
-  const removeProps = (a: HostAccount) => ({
-    host: host.name, username: a.username, claimed: a.managed && !!a.person, exists: a.exists, desired: a.desired, onDone: refresh,
-  })
-  const gpuText = (u: string) => (gpu.data ? (hours.has(u) ? `${fmtNum(hours.get(u), 1)} h` : '—') : '—')
-  return (
-    <Section
-      id="accounts"
-      title={`使用者（${accounts.length}）`}
-      description={`狀態：${ACCOUNT_IDLE_DAYS} 天以上沒有登入或活動為「閒置」。${isAdmin ? '按星號設定主要使用者；「移除」可鎖定或刪除這台主機上的帳號（先預覽、再確認）。' : ''}`}
-      actions={isAdmin ? <AddUserToHost host={host.name} existing={assigned} onDone={refresh} /> : undefined}
-    >
-      {accounts.length === 0 ? (
-        <EmptyState title="沒有帳號資料" className="py-6">
-          收集資料後會列出 UID 1000–65533 的帳號。
-        </EmptyState>
-      ) : (
-        <div className="grid gap-4">
-          <div>
-            <h3 className="mb-2 text-sm font-medium">主要使用者</h3>
-            {primary.length === 0 ? (
-              <p className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
-                尚未設定主要使用者{isAdmin ? '，在下方帳號列表按星號設定。' : '。'}
-              </p>
-            ) : (
-              <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" data-testid="primary-users">
-                {primary.map((a) => (
-                  <li key={a.username} className="flex items-start justify-between gap-2 rounded-lg border bg-card p-3">
-                    <div className="min-w-0">
-                      <p className="truncate font-mono font-medium">{a.username}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        <span>{a.person?.name || '—'}</span>
-                        {a.person?.discord_name && <span> · Discord @{a.person.discord_name}</span>}
-                      </p>
-                      <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        {accountState(a, isAdmin)}
-                        <span title={fmtDateTime(a.last_active)}>最後登入 {fmtRelative(a.last_active)}</span>
-                        {host.monitored && <span>· GPU {gpuText(a.username)}</span>}
-                      </p>
-                    </div>
-                    {isAdmin && (
-                      <div className="flex shrink-0 items-center">
-                        <PrimaryStar host={host.name} a={a} />
-                        {canRemove(a) && <RemoveAccountMenu {...removeProps(a)} />}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          {others.length > 0 && (
-            <TableWrap>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    {isAdmin && (
-                      <TableHead className="w-10">
-                        <span className="sr-only">主要使用者</span>
-                      </TableHead>
-                    )}
-                    {isAdmin && <TableHead>姓名</TableHead>}
-                    <TableHead>帳號</TableHead>
-                    <TableHead>最後登入</TableHead>
-                    {host.monitored && <TableHead className="text-right">近 30 天 GPU 用量</TableHead>}
-                    <TableHead>狀態</TableHead>
-                    {isAdmin && (
-                      <TableHead className="w-20">
-                        <span className="sr-only">移除</span>
-                      </TableHead>
-                    )}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {others.map((ac) => (
-                    <TableRow key={ac.username} className={cn(!ac.exists && 'text-muted-foreground')}>
-                      {isAdmin && <TableCell>{ac.managed && <PrimaryStar host={host.name} a={ac} />}</TableCell>}
-                      {isAdmin && (
-                        <TableCell>
-                          {ac.person ? (
-                            <Link to={`/admin/people/${ac.person.id}`} className="text-primary hover:underline">
-                              {ac.person.name || ac.person.username}
-                            </Link>
-                          ) : (
-                            <span className="text-muted-foreground">{ac.reserved ? '保留帳號' : '未認領'}</span>
-                          )}
-                        </TableCell>
-                      )}
-                      <TableCell className="font-mono">{ac.username}</TableCell>
-                      <TableCell title={fmtDateTime(ac.last_active)}>{fmtRelative(ac.last_active)}</TableCell>
-                      {host.monitored && <TableCell className="num text-right">{gpuText(ac.username)}</TableCell>}
-                      <TableCell>{accountState(ac, isAdmin)}</TableCell>
-                      {isAdmin && (
-                        <TableCell className="text-right">{canRemove(ac) && <RemoveAccountMenu {...removeProps(ac)} />}</TableCell>
-                      )}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableWrap>
-          )}
-        </div>
-      )}
-    </Section>
-  )
-}
-
-function AdminPanel({ host }: { host: HostDetailT }) {
-  const qc = useQueryClient()
-  const navigate = useNavigate()
-  const jobToast = useJobToast()
-  const name = host.name
-  const path = `/api/admin/hosts/${encodeURIComponent(name)}`
-  const refresh = () => {
-    void qc.invalidateQueries({ queryKey: ['host', name] })
-    void qc.invalidateQueries({ queryKey: ['hosts'] })
-  }
-
-  const save = useMutation({
-    mutationFn: (input: HostInput) => api.put(path, input),
-    onSuccess: () => {
-      toast.success('已儲存主機設定')
-      refresh()
-    },
-  })
-  const agents = useMutation({
-    mutationFn: () => api.post<JobRef>(`${path}/agents`),
-    onSuccess: (r) => jobToast('安裝/更新監控', r.job_id),
-  })
-  const collect = useMutation({
-    mutationFn: () => api.post<JobRef>(`${path}/collect`),
-    onSuccess: (r) => jobToast('收集資料', r.job_id),
-  })
-  const del = useMutation({
-    mutationFn: () => api.del(path, { confirm: name }),
-    onSuccess: () => {
-      toast.success(`已刪除主機 ${name}`)
-      void qc.invalidateQueries({ queryKey: ['hosts'] })
-      navigate('/admin/hosts?tab=hosts')
-    },
-  })
-  // Same rule as the backend: every managed account revoked (desired locked) and locked or gone on the host, or deleted.
-  const blocking = host.accounts.filter(
-    (a) => a.managed && !(a.desired === 'locked' && (!a.exists || a.locked)) && !(a.desired === 'absent' && !a.exists),
-  )
-  const blockedHint = `撤銷並同步後才能刪除：${blocking.map((a) => a.username).join('、')} 仍未在主機上停用`
-
-  return (
-    <Section id="admin" title="管理" description="僅管理員可見。" className="rounded-xl border border-dashed p-4 sm:p-5">
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={agents.isPending} onClick={() => agents.mutate()}>
-          <Activity /> 安裝/更新監控
-        </Button>
-        <Button variant="outline" disabled={collect.isPending} onClick={() => collect.mutate()}>
-          <DatabaseZap /> 收集資料
-        </Button>
-      </div>
-
-      {host.bootstrap_command && (
-        <div className="mt-5">
-          <h3 className="mb-1 text-sm font-medium">Bootstrap 指令</h3>
-          <p className="mb-2 text-sm text-muted-foreground">
-            新主機需先 bootstrap（建立 bot 帳號、寫入 known_hosts），才能安裝監控與收集資料。請由網管在<strong>監控主機</strong>的 repo
-            目錄內執行，並自行替換角括號內的值。
-          </p>
-          <CopyBlock text={host.bootstrap_command} label="複製 bootstrap 指令" />
-        </div>
-      )}
-
-      <div className="mt-6 scroll-mt-20" id="host-edit">
-        <h3 className="mb-3 text-sm font-medium">編輯主機</h3>
-        <HostForm host={host} submitLabel="儲存" onSubmit={(input) => save.mutateAsync(input)} />
-      </div>
-
-      <div className="mt-6 flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="text-sm">
-          <h3 className="font-medium">刪除主機</h3>
-          <p className="text-muted-foreground" data-testid="host-delete-hint">
-            {blocking.length > 0
-              ? `此主機有 ${blocking.length} 個受管帳號尚未停用（${blocking.map((a) => a.username).join('、')}），需先在人員頁撤銷開通並同步，等主機上已鎖定後才能刪除。`
-              : '只刪除 portal 內的紀錄（登入紀錄與稽核保留），不會動到主機本身。'}
-          </p>
-        </div>
-        {/* a disabled button gets no pointer events: the tooltip sits on its wrapper */}
-        <span title={blocking.length > 0 ? blockedHint : undefined} className="inline-flex">
-          <ConfirmDialog
-            trigger={
-              <Button variant="destructive" disabled={blocking.length > 0}>
-                <Trash2 /> 刪除
-              </Button>
-            }
-            title={`刪除主機 ${name}？`}
-            description="此動作無法復原。主機會從清冊與 Prometheus 抓取目標中移除。"
-            expected={name}
-            confirmLabel="刪除"
-            onConfirm={() => del.mutateAsync()}
-          />
-        </span>
-      </div>
-    </Section>
-  )
-}
-
-/** The /health checks of one host (admins; the same query as the 主機健康 page). */
-function HealthSection({ name, className }: { name: string; className?: string }) {
-  const q = useQuery({
-    queryKey: ['health'],
-    queryFn: () => api.get<HealthBoard>('/api/admin/health'),
-    refetchInterval: 60_000,
-  })
-  const checks = q.data?.hosts.find((h) => h.host === name)?.checks
-  return (
-    <Section
-      id="health"
-      className={className}
-      title="健康"
-      description={
-        <>
-          例行檢查；全部主機的對照見{' '}
-          <Link to="/admin/hosts?tab=health" className="text-primary hover:underline">
-            主機管理 → 健康
-          </Link>
-          。
-        </>
-      }
-    >
-      <div className="rounded-lg border bg-card p-4">
-        {q.isError ? (
-          <ErrorState error={q.error} onRetry={() => void q.refetch()} />
-        ) : !q.data ? (
-          <SkeletonRows rows={4} />
-        ) : !checks ? (
-          <p className="text-sm text-muted-foreground">沒有這台主機的檢查結果。</p>
-        ) : (
-          <HealthList checks={checks} />
-        )}
-      </div>
-    </Section>
-  )
-}
-
-const TABS: TabDef[] = [
-  { id: 'overview', label: '概況', icon: Gauge },
-  { id: 'gpu', label: 'GPU', icon: Gpu },
+const SECTIONS: NavSection[] = [
+  { id: 'spec', label: '規格與狀態', icon: Gauge },
+  { id: 'gpu', label: 'GPU', icon: GpuIcon },
   { id: 'users', label: '使用者', icon: Users },
   { id: 'disk', label: '磁碟', icon: HardDrive },
+  { id: 'trends', label: '趨勢', icon: ChartLine },
 ]
+const SECTION_CLS = 'scroll-mt-28'
+
+// ---- 規格與狀態 ------------------------------------------------------------------
 
 /** The live numbers of a monitored host. */
-function StatusStrip({ s }: { s: NonNullable<HostDetailT['status']> }) {
+function LiveStrip({ h }: { h: HostDetailT }) {
+  const s = h.status
+  if (!h.monitored) return null
+  if (!s || s.up === null) {
+    return (
+      <p className="mb-4 flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+        <CircleDashed className="size-4" aria-hidden="true" /> 監控尚未回報這台主機的狀態。
+      </p>
+    )
+  }
+  if (!s.up) {
+    return (
+      <p className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-crit-soft px-4 py-3 text-sm font-medium text-destructive">
+        <TriangleAlert className="size-4" aria-hidden="true" /> 主機目前離線
+      </p>
+    )
+  }
   return (
-    <div className="mb-6 grid gap-x-6 gap-y-3 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5">
-      {s.up === false && (
-        <p className="flex items-center gap-2 text-sm font-medium text-destructive sm:col-span-2 lg:col-span-5">
-          <TriangleAlert className="size-4" aria-hidden="true" /> 主機目前離線（node_exporter 無回應）
-        </p>
-      )}
-      {s.up === null && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground sm:col-span-2 lg:col-span-5">
-          <CircleDashed className="size-4" aria-hidden="true" /> 尚無資料：監控尚未回報這台主機的狀態。
-        </p>
-      )}
+    <div className="mb-4 grid gap-x-6 gap-y-3 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5" data-testid="live-strip">
       {(
         [
           ['CPU', s.cpu_pct],
@@ -536,67 +112,170 @@ function StatusStrip({ s }: { s: NonNullable<HostDetailT['status']> }) {
   )
 }
 
-function Overview({ h, isAdmin }: { h: HostDetailT; isAdmin: boolean }) {
-  const gpuMismatch = h.gpu_pci_count != null && h.gpu_count != null && h.gpu_pci_count !== h.gpu_count
-  // admins see every field (blank ones as —); members only what is filled in
-  const place = [h.room, h.rack, h.psu && `PSU ${h.psu}`].filter(Boolean).join(' / ')
-  const optional: [string, React.ReactNode][] = isAdmin
-    ? [
-        ['位置', `${h.room || '—'} / ${h.rack || '—'} · PSU ${h.psu || '—'}`],
-        ['備註', <span key="notes" className="whitespace-pre-wrap">{h.notes || '—'}</span>],
-      ]
-    : [
-        ...(place ? ([['位置', place]] as [string, React.ReactNode][]) : []),
-        ...(h.notes ? ([['備註', <span key="notes" className="whitespace-pre-wrap">{h.notes}</span>]] as [string, React.ReactNode][]) : []),
-      ]
-  return (
-    <>
-      {h.status && <StatusStrip s={h.status} />}
-      <div className={cn('grid gap-8', isAdmin && 'xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]')}>
-        <Section title="規格" className={cn(!isAdmin && 'max-w-3xl')}>
-          <Facts
-            className="rounded-lg border bg-card p-4"
-            items={[
-              ['OS', [h.os, h.kernel].filter(Boolean).join(' · ') || '—'],
-              ['CPU', h.cpu_model ? `${h.cpu_model}${h.cpu_count ? `（${h.cpu_count} threads）` : ''}` : '—'],
-              ['記憶體', h.mem_gb != null ? `${fmtNum(h.mem_gb, 1)} GB` : '—'],
-              ['NVIDIA', `Driver ${h.nvidia_driver ?? '—'} · CUDA ${h.cuda ?? '—'}`],
-              [
-                'GPU',
-                <span key="gpu" className={cn(gpuMismatch && 'text-warn-ink')}>
-                  {h.gpu_summary || (h.facts_at ? '無' : '尚未收集')}
-                  {gpuMismatch && `（lspci 看到 ${h.gpu_pci_count} 張，nvidia-smi 看到 ${h.gpu_count} 張）`}
-                </span>,
-              ],
-              ...optional,
-              ['資料時間', h.facts_at ? `${fmtDateTime(h.facts_at)}（${fmtRelative(h.facts_at)}）` : '尚未收集'],
-            ]}
-          />
-        </Section>
-        {isAdmin && <HealthSection name={h.name} className="mt-0" />}
+/** Admins: the routine checks of this host, 修復 when its monitoring is broken, or the checklist when it never started. */
+function AdminHealth({ h }: { h: HostDetailT }) {
+  const jobToast = useJobToast()
+  const q = useQuery({ queryKey: ['health'], queryFn: () => api.get<HealthBoard>('/api/admin/health'), refetchInterval: 60_000 })
+  const repair = useMutation({
+    mutationFn: () => api.post<JobRef>(`/api/admin/hosts/${encodeURIComponent(h.name)}/agents`),
+    onSuccess: (r) => jobToast(`修復 ${h.name} 的監控`, r.job_id),
+  })
+  if (!h.monitored) {
+    return (
+      <div className="mt-6 rounded-lg border border-dashed p-4">
+        <h3 className="mb-3 font-medium">開始監控</h3>
+        <MonitoringChecklist host={h.name} command={h.bootstrap_command} />
       </div>
-      <MetricsPanel name={h.name} monitored={h.monitored} show={['cpu', 'mem', 'net']} />
-      {isAdmin && <AdminPanel host={h} />}
-    </>
+    )
+  }
+  const checks = q.data?.hosts.find((x) => x.host === h.name)?.checks
+  const broken = checks?.some((c) => c.key === 'monitoring' && c.status === 'bad')
+  return (
+    <div className="mt-6" data-testid="host-health">
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="font-medium">健康</h3>
+        {broken && (
+          <Button size="sm" variant="outline" disabled={repair.isPending} onClick={() => repair.mutate()} data-testid="repair-monitoring">
+            <Wrench /> 修復
+          </Button>
+        )}
+      </div>
+      <div className="rounded-lg border bg-card p-4">
+        {q.isError ? <ErrorState error={q.error} /> : !checks ? <SkeletonRows rows={3} /> : <HealthList checks={checks} />}
+      </div>
+    </div>
   )
 }
 
-function GpuTab({ h }: { h: HostDetailT }) {
-  const gpus = h.facts?.gpus ?? []
+function SpecSection({ h, isAdmin }: { h: HostDetailT; isAdmin: boolean }) {
+  const gpuMismatch = h.gpu_pci_count != null && h.gpu_count != null && h.gpu_pci_count !== h.gpu_count
+  const place = [h.room, h.rack, h.psu && `PSU ${h.psu}`].filter(Boolean).join(' / ')
+  const items: [string, React.ReactNode][] = [
+    ['位址', <span key="a" className="font-mono">{h.address}</span>],
+    ['區域', h.group],
+    ['OS', [h.os, h.kernel].filter(Boolean).join(' · ') || '—'],
+    ['CPU', h.cpu_model ? `${h.cpu_model}${h.cpu_count ? `（${h.cpu_count} threads）` : ''}` : '—'],
+    ['記憶體', h.mem_gb != null ? `${fmtNum(h.mem_gb, 1)} GB` : '—'],
+    [
+      'GPU',
+      <span key="gpu" className={cn(gpuMismatch && 'text-warn-ink')}>
+        {h.gpu_summary || (h.facts_at ? '無' : '尚未收集')}
+        {gpuMismatch && `（lspci 看到 ${h.gpu_pci_count} 張，nvidia-smi 看到 ${h.gpu_count} 張）`}
+      </span>,
+    ],
+    ['NVIDIA', h.nvidia_driver ? `Driver ${h.nvidia_driver} · CUDA ${h.cuda ?? '—'}` : '—'],
+    ...((place || isAdmin ? [['位置', place || '—']] : []) as [string, string][]),
+    ...((h.notes || isAdmin ? [['備註', <span key="n" className="whitespace-pre-wrap">{h.notes || '—'}</span>]] : []) as [string, React.ReactNode][]),
+    [
+      '主要使用者',
+      h.primary_users.length ? h.primary_users.map((u) => (u.name ? `${u.username}（${u.name}）` : u.username)).join('、') : '—',
+    ],
+    ['資料時間', h.facts_at ? <span key="t" title={fmtDateTime(h.facts_at)}>{fmtRelative(h.facts_at)}</span> : '尚未收集'],
+  ]
   return (
-    <>
-      <Section
-        title="GPU"
-        description={h.gpu_pci_count != null && h.gpu_pci_count !== gpus.length ? `lspci 看到 ${h.gpu_pci_count} 張` : undefined}
-        actions={
-          <Link to="/usage?tab=gpu" className="text-sm text-primary hover:underline">
-            GPU 即時看板
-          </Link>
-        }
-      >
-        {gpus.length === 0 ? (
-          <EmptyState title={h.facts_at ? '這台主機沒有 GPU' : '尚未收集硬體資料'} className="py-6" />
+    <Section id="spec" title="規格與狀態" className={SECTION_CLS}>
+      <LiveStrip h={h} />
+      <Facts className="rounded-lg border bg-card p-4 lg:grid-cols-[max-content_1fr_max-content_1fr]" items={items} />
+      {isAdmin && <AdminHealth h={h} />}
+    </Section>
+  )
+}
+
+// ---- GPU ---------------------------------------------------------------------------
+
+function GpuCard({ g }: { g: Gpu }) {
+  const memPct = g.mem_total_bytes ? ((g.mem_used_bytes ?? 0) * 100) / g.mem_total_bytes : null
+  const users = gpuUsers(g)
+  return (
+    <li
+      data-testid={`gpu-card-${g.index ?? g.uuid}`}
+      data-idle={g.idle || undefined}
+      className={cn('flex min-w-0 flex-col gap-2.5 rounded-lg border bg-card p-3', g.idle && 'border-ok/50 bg-ok-soft')}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-sm">
+          <span className="num mr-1.5 font-semibold">#{g.index ?? '?'}</span>
+          <span className="text-muted-foreground">{shortModel(g.name)}</span>
+        </span>
+        {g.idle ? (
+          <Pill tone="ok">空閒</Pill>
         ) : (
+          <span className="num text-xs text-muted-foreground">
+            <span className={cn(g.temp_c != null && g.temp_c >= 85 && 'font-medium text-destructive')}>
+              {g.temp_c != null ? `${Math.round(g.temp_c)}°C` : '—'}
+            </span>
+            {' · '}
+            {g.power_w != null ? `${Math.round(g.power_w)} W` : '—'}
+          </span>
+        )}
+      </div>
+      <div className="grid grid-cols-[3rem_1fr] items-center gap-x-2 gap-y-1.5 text-xs">
+        <span className="text-muted-foreground">使用率</span>
+        <Meter label={`GPU ${g.index} 使用率`} value={g.util_pct} tone={g.idle ? 'ok' : 'info'} />
+        <span className="text-muted-foreground">記憶體</span>
+        <Meter
+          label={`GPU ${g.index} 記憶體`}
+          value={memPct}
+          tone={g.idle ? 'ok' : memPct != null && memPct >= 90 ? 'warn' : 'info'}
+          valueText={memPct == null ? '—' : `${Math.round(memPct)}%`}
+        />
+      </div>
+      <p className="num -mt-1 text-right text-[11px] text-muted-foreground">
+        {fmtBytes(g.mem_used_bytes, 1)} / {fmtBytes(g.mem_total_bytes, 0)}
+      </p>
+      {users.length > 0 ? (
+        <ul className="grid gap-1 border-t pt-2 text-xs">
+          {g.processes.map((p) => (
+            <li key={p.pid} className="flex min-w-0 items-center justify-between gap-2">
+              <span className="min-w-0 truncate">
+                <span className="font-mono font-medium">{p.user}</span>
+                <span className="text-muted-foreground"> · {p.comm} · {p.pid}</span>
+              </span>
+              <span className="num shrink-0">{fmtBytes(p.mem_bytes, 1)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="border-t pt-2 text-xs text-muted-foreground">{g.idle ? '沒有程序' : '沒有可辨識的程序'}</p>
+      )}
+    </li>
+  )
+}
+
+function GpuSection({ h }: { h: HostDetailT }) {
+  const board = useQuery({ queryKey: ['gpus'], queryFn: () => api.get<GpuBoard>('/api/metrics/gpus'), refetchInterval: 15_000 })
+  const mine = board.data?.hosts.find((x) => x.host === h.name)
+  const live = mine?.up ? mine.gpus : []
+  const facts = h.facts?.gpus ?? []
+  const free = live.filter((g) => g.idle).length
+  return (
+    <Section
+      id="gpu"
+      title="GPU"
+      className={SECTION_CLS}
+      actions={live.length > 0 && <span className="num text-sm text-muted-foreground">{free} / {live.length} 張空閒</span>}
+    >
+      {live.length > 0 ? (
+        <>
+          {mine?.nvidia_ok === false && (
+            <p className="mb-3 flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn-ink">
+              <TriangleAlert className="size-4 shrink-0" aria-hidden="true" /> nvidia-smi 異常，資料可能不完整。
+            </p>
+          )}
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3">
+            {live.map((g) => (
+              <GpuCard key={g.uuid || g.index} g={g} />
+            ))}
+          </ul>
+        </>
+      ) : facts.length === 0 ? (
+        <EmptyState title={h.facts_at ? '這台主機沒有 GPU' : '尚未收集硬體資料'} className="py-6" />
+      ) : (
+        <>
+          <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+            <CircleDashed className="size-4" aria-hidden="true" />
+            {mine?.nvidia_ok === false ? 'nvidia-smi 異常：以下是最後一次收集到的卡。' : '目前沒有即時資料，以下是最後一次收集到的卡。'}
+          </p>
           <TableWrap>
             <Table>
               <TableHeader>
@@ -604,118 +283,449 @@ function GpuTab({ h }: { h: HostDetailT }) {
                   <TableHead className="w-10 text-right">#</TableHead>
                   <TableHead>型號</TableHead>
                   <TableHead className="text-right">記憶體</TableHead>
-                  <TableHead>UUID</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {gpus.map((g) => (
+                {facts.map((g) => (
                   <TableRow key={g.uuid || g.index}>
                     <TableCell className="num text-right">{g.index}</TableCell>
                     <TableCell>{g.name}</TableCell>
                     <TableCell className="num text-right">{g.memory_mb != null ? fmtBytes(g.memory_mb * 1024 * 1024, 0) : '—'}</TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">{g.uuid}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           </TableWrap>
-        )}
-      </Section>
-      {gpus.length > 0 && <MetricsPanel name={h.name} monitored={h.monitored} show={['gpu', 'gpuMem']} />}
-    </>
-  )
-}
-
-function DiskTab({ h }: { h: HostDetailT }) {
-  const f = h.facts ?? {}
-  return (
-    <>
-      <Section
-        title="掛載點"
-        actions={
-          <Link to="/usage?tab=disk" className="text-sm text-primary hover:underline">
-            各使用者磁碟用量
-          </Link>
-        }
-      >
-        {!f.mounts?.length ? (
-          <EmptyState title="尚未收集掛載點資料" className="py-6" />
-        ) : (
-          <TableWrap>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>掛載點</TableHead>
-                  <TableHead className="text-right">容量</TableHead>
-                  <TableHead className="text-right">已用</TableHead>
-                  <TableHead className="w-44">使用率</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {f.mounts.map((m) => {
-                  const p = m.size_bytes ? ((m.used_bytes ?? 0) * 100) / m.size_bytes : null
-                  return (
-                    <TableRow key={m.mountpoint}>
-                      <TableCell className="font-mono">{m.mountpoint}</TableCell>
-                      <TableCell className="num text-right">{fmtBytes(m.size_bytes)}</TableCell>
-                      <TableCell className="num text-right">{fmtBytes(m.used_bytes)}</TableCell>
-                      <TableCell>
-                        <Meter label={`${m.mountpoint} 使用率`} value={p} valueText={fmtPct(p)} />
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </TableWrap>
-        )}
-      </Section>
-      {f.disks && f.disks.length > 0 && (
-        <Section title="硬碟">
-          <TableWrap>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>裝置</TableHead>
-                  <TableHead className="text-right">容量</TableHead>
-                  <TableHead>型號</TableHead>
-                  <TableHead>序號</TableHead>
-                  <TableHead>類型</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {f.disks.map((d) => (
-                  <TableRow key={d.name}>
-                    <TableCell className="font-mono">{d.name}</TableCell>
-                    <TableCell className="num text-right">{fmtBytes(d.size_bytes)}</TableCell>
-                    <TableCell>{d.model || '—'}</TableCell>
-                    <TableCell className="font-mono text-xs">{d.serial || '—'}</TableCell>
-                    <TableCell>{d.rota == null ? '—' : d.rota ? 'HDD' : 'SSD'}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableWrap>
-        </Section>
+        </>
       )}
-      <MetricsPanel name={h.name} monitored={h.monitored} show={['disk']} />
-    </>
+    </Section>
   )
 }
 
-/** ?tab= picks the tab; links from before the tabs (#users, #accounts) still open 使用者. */
-function useHostTab(): string {
-  const [params] = useSearchParams()
-  const { hash } = useLocation()
-  const want = params.get('tab')
-  if (TABS.some((t) => t.id === want)) return want!
-  return /^#(users|accounts)$/.test(hash) ? 'users' : 'overview'
+// ---- 使用者 --------------------------------------------------------------------------
+
+const idle = (a: HostAccount) => !a.last_active || Date.now() - new Date(a.last_active).getTime() > ACCOUNT_IDLE_DAYS * 86_400_000
+
+/** An account's state as an icon (members: 活躍／閒置／鎖定; admins also the portal's own pending states). */
+function AccountState({ a, isAdmin }: { a: HostAccount; isAdmin: boolean }) {
+  if (isAdmin && a.desired === 'absent') return <StatusMark icon={Trash2} tone={a.exists ? 'warn' : 'muted'} label={a.exists ? '待刪除' : '已刪除'} />
+  if (isAdmin && !a.exists) return <StatusMark icon={Hourglass} tone={a.desired === 'present' ? 'warn' : 'muted'} label={a.desired === 'present' ? '待建立' : '不存在'} />
+  if (a.locked || a.desired === 'locked') return <StatusMark icon={Lock} tone={isAdmin && a.desired === 'present' ? 'crit' : 'muted'} label="鎖定" />
+  return idle(a) ? (
+    <StatusMark icon={Moon} tone="muted" label={`閒置（${ACCOUNT_IDLE_DAYS} 天以上沒有登入或活動）`} />
+  ) : (
+    <StatusMark icon={CircleCheck} tone="ok" label="活躍" />
+  )
 }
 
+function PrimaryStar({ host, a, editable }: { host: string; a: HostAccount; editable: boolean }) {
+  const qc = useQueryClient()
+  const m = useMutation({
+    mutationFn: (primary: boolean) =>
+      api.put(`/api/admin/hosts/${encodeURIComponent(host)}/accounts/${encodeURIComponent(a.username)}/primary`, { primary }),
+    onSuccess: (_, primary) => {
+      toast.success(primary ? `已將 ${a.username} 設為主要使用者` : `已取消 ${a.username} 的主要使用者`)
+      void qc.invalidateQueries({ queryKey: ['host', host] })
+      void qc.invalidateQueries({ queryKey: ['hosts'] })
+    },
+  })
+  const icon = <Star className={cn('size-4', a.primary ? 'fill-warn text-warn' : 'text-muted-foreground/50')} />
+  if (!editable) return a.primary ? <StatusMark icon={Star} tone="warn" label="主要使用者" className="[&_svg]:fill-warn" /> : null
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-pressed={a.primary}
+      aria-label={a.primary ? `取消 ${a.username} 的主要使用者` : `將 ${a.username} 設為主要使用者`}
+      title={a.primary ? '主要使用者（按一下取消）' : '設為主要使用者'}
+      disabled={m.isPending}
+      onClick={() => m.mutate(!a.primary)}
+    >
+      {icon}
+    </Button>
+  )
+}
+
+type UserRow = { name: string; account: HostAccount | null; load: UserLoad | null }
+
+function UsersSection({ h, isAdmin }: { h: HostDetailT; isAdmin: boolean }) {
+  const qc = useQueryClient()
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['host', h.name] })
+  const load = useQuery({
+    queryKey: ['host-users', h.name],
+    queryFn: () => api.get<HostLoad>(`/api/metrics/hosts/${encodeURIComponent(h.name)}/users`),
+    enabled: h.monitored,
+    refetchInterval: 30_000,
+  })
+  const hours = useQuery({
+    queryKey: ['host-gpu-hours', h.name],
+    queryFn: () => api.get<HostGpuHours>(`/api/metrics/hosts/${encodeURIComponent(h.name)}/gpu-hours`),
+    enabled: h.monitored,
+    staleTime: 10 * 60_000,
+  })
+  const hoursOf = useMemo(() => new Map(hours.data?.users.map((u) => [u.user, u.gpu_hours])), [hours.data])
+  const host = load.data
+  // members see the accounts that are on the host, not the portal's internal states (待建立、待刪除、未認領)
+  const accounts = isAdmin ? h.accounts : h.accounts.filter((a) => a.exists)
+  const rows = useMemo<UserRow[]>(() => {
+    const byUser = new Map(host?.users.map((u) => [u.user, u]))
+    const share = (u: UserLoad | null) => (host && u ? Math.max(userShares(host, u).cpu ?? 0, userShares(host, u).mem ?? 0, u.gpu_count) : 0)
+    const withAccount = accounts.map((a) => ({ name: a.username, account: a, load: byUser.get(a.username) ?? null }))
+    withAccount.sort(
+      (x, y) =>
+        Number(y.account.primary) - Number(x.account.primary) ||
+        share(y.load) - share(x.load) ||
+        (y.account.last_active ?? '').localeCompare(x.account.last_active ?? '') ||
+        x.name.localeCompare(y.name),
+    )
+    const known = new Set(accounts.map((a) => a.username))
+    const others = (host?.users ?? []).filter((u) => !known.has(u.user)).map((u) => ({ name: u.user, account: null, load: u }))
+    return [...withAccount, ...others]
+  }, [accounts, host])
+  const assigned = new Set(h.accounts.filter((a) => a.managed && a.desired === 'present' && a.person).map((a) => a.person!.id))
+  const canRemove = (a: HostAccount) => !a.reserved && a.desired !== 'absent' && (a.exists || (a.managed && !!a.person))
+  const gpus = host?.users.some((u) => u.gpu_count > 0)
+
+  return (
+    <Section
+      id="users"
+      title={`使用者（${accounts.length}）`}
+      className={SECTION_CLS}
+      info={`目前每個帳號的 CPU、記憶體與 GPU，每 30 秒更新；主要使用者排在最前面。超過主機一半 CPU 或記憶體的列以黃色標示。${ACCOUNT_IDLE_DAYS} 天以上沒有登入或活動為「閒置」。`}
+      actions={isAdmin ? <AddUserToHost host={h.name} existing={assigned} onDone={refresh} /> : undefined}
+    >
+      {load.isError && <ErrorState error={load.error} className="mb-3" />}
+      {rows.length === 0 ? (
+        <EmptyState title="沒有帳號資料" className="py-6">
+          收集資料後會列出主機上的帳號。
+        </EmptyState>
+      ) : (
+        <TableWrap>
+          <Table data-testid="host-users">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-10">
+                  <span className="sr-only">主要使用者</span>
+                </TableHead>
+                <TableHead>帳號</TableHead>
+                <TableHead className="text-right">CPU</TableHead>
+                <TableHead className="text-right">記憶體</TableHead>
+                {gpus && <TableHead className="text-right">GPU</TableHead>}
+                {h.monitored && <TableHead className="hidden text-right md:table-cell">近 30 天 GPU</TableHead>}
+                <TableHead className="hidden sm:table-cell">最後登入</TableHead>
+                <TableHead className="w-10">
+                  <span className="sr-only">狀態</span>
+                </TableHead>
+                {isAdmin && (
+                  <TableHead className="w-10">
+                    <span className="sr-only">移除</span>
+                  </TableHead>
+                )}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map(({ name, account: a, load: u }) => {
+                const heavy = !!(host && u && isHeavy(host, u))
+                const s = host && u ? userShares(host, u) : null
+                const who = a?.person && (isAdmin || a.primary) ? a.person.name : null
+                return (
+                  <TableRow
+                    key={name}
+                    data-testid={`user-row-${name}`}
+                    data-heavy={heavy || undefined}
+                    className={cn(heavy && 'bg-warn-soft hover:bg-warn-soft', a && !a.exists && 'text-muted-foreground', !a && 'text-muted-foreground')}
+                  >
+                    <TableCell>{a ? <PrimaryStar host={h.name} a={a} editable={isAdmin && a.managed} /> : null}</TableCell>
+                    <TableCell>
+                      <span className="flex min-w-0 flex-col">
+                        <span className="font-mono font-medium">{name}</span>
+                        {isAdmin && a?.person ? (
+                          <Link to={`/admin/people/${a.person.id}`} className="truncate text-xs text-primary hover:underline">
+                            {a.person.name || a.person.username}
+                          </Link>
+                        ) : who ? (
+                          <span className="truncate text-xs text-muted-foreground">{who}</span>
+                        ) : !a ? (
+                          <span className="text-xs">{name === 'system' ? 'UID < 1000 的系統帳號' : name === 'root' ? '系統' : '沒有帳號紀錄'}</span>
+                        ) : isAdmin && !a.person ? (
+                          <span className="text-xs text-muted-foreground">{a.reserved ? '保留帳號' : '未認領'}</span>
+                        ) : null}
+                      </span>
+                    </TableCell>
+                    <TableCell className={cn('num text-right whitespace-nowrap', (s?.cpu ?? 0) > 0.5 && 'font-semibold text-warn-ink')}>
+                      {u?.cpu_cores != null ? fmtCores(u.cpu_cores) : '—'}
+                    </TableCell>
+                    <TableCell className={cn('num text-right whitespace-nowrap', (s?.mem ?? 0) > 0.5 && 'font-semibold text-warn-ink')}>
+                      {u?.mem_bytes != null ? fmtBytes(u.mem_bytes, 1) : '—'}
+                    </TableCell>
+                    {gpus && (
+                      <TableCell className="num text-right whitespace-nowrap">
+                        {u && u.gpu_count > 0 ? (
+                          <>
+                            {u.gpu_count} 張<span className="hidden text-muted-foreground lg:inline"> · {fmtBytes(u.gpu_mem_bytes, 0)}</span>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                    )}
+                    {h.monitored && (
+                      <TableCell className="num hidden text-right md:table-cell">{hoursOf.has(name) ? `${fmtNum(hoursOf.get(name), 1)} h` : '—'}</TableCell>
+                    )}
+                    <TableCell className="hidden text-xs sm:table-cell" title={a ? fmtDateTime(a.last_active) : undefined}>
+                      {a ? fmtRelative(a.last_active) : ''}
+                    </TableCell>
+                    <TableCell>{a && <AccountState a={a} isAdmin={isAdmin} />}</TableCell>
+                    {isAdmin && (
+                      <TableCell>
+                        {a && canRemove(a) && (
+                          <RemoveAccountMenu
+                            host={h.name}
+                            username={a.username}
+                            claimed={a.managed && !!a.person}
+                            exists={a.exists}
+                            desired={a.desired}
+                            onDone={refresh}
+                          />
+                        )}
+                      </TableCell>
+                    )}
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </TableWrap>
+      )}
+    </Section>
+  )
+}
+
+// ---- 磁碟 ----------------------------------------------------------------------------
+
+/** One filesystem as a stacked bar: used | available (df's Use% = used / (used + available)). */
+function FsBar({ fs }: { fs: Filesystem }) {
+  const usable = fs.used_bytes + fs.avail_bytes
+  const pct = usable > 0 ? (fs.used_bytes / usable) * 100 : null
+  const text = `${fs.mountpoint}：已用 ${fmtBytes(fs.used_bytes)}，可用 ${fmtBytes(fs.avail_bytes)}（${fmtPct(pct)}）`
+  return (
+    <li className="flex flex-col gap-1" title={`${text}\n${fs.device}`}>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="min-w-0 truncate font-mono">{fs.mountpoint}</span>
+        <span className="num shrink-0 text-muted-foreground">
+          <span className="text-foreground">{fmtBytes(fs.used_bytes)}</span> / {fmtBytes(usable)} · {fmtPct(pct)}
+        </span>
+      </div>
+      <div role="img" aria-label={text} className="flex h-2.5 overflow-hidden rounded-full bg-track">
+        <span className="h-full" style={{ width: `${pct ?? 0}%`, background: TONE_COLOR[levelTone(pct)] }} />
+      </div>
+    </li>
+  )
+}
+
+const DISK_FIRST = 12
+
+function DiskSection({ h }: { h: HostDetailT }) {
+  const fsq = useQuery({
+    queryKey: ['disk-filesystems'],
+    queryFn: () => api.get<FilesystemBoard>('/api/metrics/disk/filesystems'),
+    enabled: h.monitored,
+    refetchInterval: 300_000,
+  })
+  const du = useQuery({ queryKey: ['disk'], queryFn: () => api.get<DiskUsage>('/api/metrics/disk'), enabled: h.monitored, refetchInterval: 300_000 })
+  const [all, setAll] = useState(false)
+  const live = fsq.data?.hosts.find((x) => x.host === h.name)?.filesystems ?? []
+  const mounts = h.facts?.mounts ?? []
+  const rows = useMemo(() => (du.data?.rows ?? []).filter((r) => r.host === h.name).sort((a, b) => b.bytes - a.bytes), [du.data, h.name])
+  const scans = (du.data?.last_scan ?? []).filter((s) => s.host === h.name)
+  const disks = h.facts?.disks ?? []
+  return (
+    <Section id="disk" title="磁碟" className={SECTION_CLS} info="檔案系統是即時的已用／可用空間；各使用者用量是掃描當下的目錄大小（/home 每晚、資料碟每週掃描）。">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+        <div className="rounded-lg border bg-card p-4">
+          <h3 className="mb-3 text-sm font-medium">檔案系統</h3>
+          {live.length > 0 ? (
+            <ul className="flex flex-col gap-3">
+              {live.map((fs) => (
+                <FsBar key={fs.mountpoint} fs={fs} />
+              ))}
+            </ul>
+          ) : mounts.length > 0 ? (
+            <ul className="flex flex-col gap-3">
+              {mounts.map((m) => (
+                <FsBar
+                  key={m.mountpoint}
+                  fs={{ mountpoint: m.mountpoint, device: '', size_bytes: m.size_bytes ?? 0, used_bytes: m.used_bytes ?? 0, avail_bytes: (m.size_bytes ?? 0) - (m.used_bytes ?? 0) }}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">尚無資料。</p>
+          )}
+          {disks.length > 0 && (
+            <details className="mt-4 text-sm">
+              <summary className="cursor-pointer text-muted-foreground select-none hover:text-foreground">硬碟（{disks.length}）</summary>
+              <ul className="mt-2 grid gap-1 text-xs">
+                {disks.map((d) => (
+                  <li key={d.name} className="flex justify-between gap-2">
+                    <span className="min-w-0 truncate">
+                      <span className="font-mono">{d.name}</span> <span className="text-muted-foreground">{d.model}</span>
+                    </span>
+                    <span className="num shrink-0 text-muted-foreground">
+                      {fmtBytes(d.size_bytes)} · {d.rota == null ? '—' : d.rota ? 'HDD' : 'SSD'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+        <div className="min-w-0">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-medium">各使用者用量</h3>
+            {scans.length > 0 && (
+              <span className="text-xs text-muted-foreground">
+                掃描：{scans.map((s) => `${s.root} ${fmtRelative(s.at)}`).join('、')}
+              </span>
+            )}
+          </div>
+          {rows.length === 0 ? (
+            <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">尚無掃描資料。</p>
+          ) : (
+            <>
+              <TableWrap>
+                <Table data-testid="host-disk-usage">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>擁有者</TableHead>
+                      <TableHead>路徑</TableHead>
+                      <TableHead className="text-right">用量</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(all ? rows : rows.slice(0, DISK_FIRST)).map((r) => (
+                      <TableRow key={r.path}>
+                        <TableCell className="font-mono">{r.owner}</TableCell>
+                        <TableCell className="max-w-64 truncate font-mono text-xs" title={r.path}>
+                          {r.path}
+                        </TableCell>
+                        <TableCell className="num text-right">{fmtBytes(r.bytes)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableWrap>
+              {rows.length > DISK_FIRST && (
+                <Button variant="ghost" size="sm" className="mt-2" onClick={() => setAll((v) => !v)}>
+                  {all ? `只顯示前 ${DISK_FIRST} 筆` : `顯示全部 ${rows.length} 筆`}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+// ---- 趨勢 ----------------------------------------------------------------------------
+
+type TrendRange = '24h' | '7d'
+const RANGES: { id: TrendRange; label: string }[] = [
+  { id: '24h', label: '24 小時' },
+  { id: '7d', label: '7 天' },
+]
+const pct = (v: number) => `${Math.round(v)}%`
+const fromMap = (m: SeriesMap, name: (k: string) => string): Series[] =>
+  Object.entries(m)
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+    .map(([k, points]) => ({ name: name(k), points }))
+
+function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 rounded-lg border bg-card p-3 sm:p-4">
+      <h3 className="mb-2 text-sm font-medium">{title}</h3>
+      {children}
+    </div>
+  )
+}
+
+function TrendsSection({ h }: { h: HostDetailT }) {
+  const [range, setRange] = useState<TrendRange>('24h')
+  const q = useQuery({
+    queryKey: ['metrics', h.name, range],
+    queryFn: () => api.get<HostMetrics>(`/api/metrics/hosts/${encodeURIComponent(h.name)}?range=${range}`),
+    enabled: h.monitored,
+    refetchInterval: 120_000,
+    placeholderData: (prev) => prev,
+  })
+  const m = q.data
+  const charts = useMemo(
+    () =>
+      m && {
+        cpu: [{ name: 'CPU', points: m.cpu_pct }],
+        mem: [{ name: '記憶體', points: m.mem_pct }],
+        gpu: fromMap(m.gpu_util_pct, (k) => `GPU ${k}`),
+        gpuMem: fromMap(m.gpu_mem_pct, (k) => `GPU ${k}`),
+        disk: fromMap(m.disk_pct, (k) => k),
+        net: [...fromMap(m.net_rx_bps, (k) => `${k} 接收`), ...fromMap(m.net_tx_bps, (k) => `${k} 傳送`)],
+      },
+    [m],
+  )
+  return (
+    <Section
+      id="trends"
+      title="趨勢"
+      className={SECTION_CLS}
+      actions={
+        <AnimatedTabs ariaLabel="時間範圍" variant="segment" tabs={RANGES} activeTab={range} onChange={(id) => setRange(id as TrendRange)} />
+      }
+    >
+      {!h.monitored ? (
+        <EmptyState title="尚未監控" icon={<Activity className="size-6" />} className="py-6">
+          開始監控後，這裡會顯示歷史資料。
+        </EmptyState>
+      ) : q.isError && !m ? (
+        <ErrorState error={q.error} onRetry={() => void q.refetch()} />
+      ) : !charts ? (
+        <SkeletonRows rows={6} />
+      ) : (
+        <div className={cn('grid gap-3 lg:grid-cols-2 transition-opacity', q.isFetching && q.isPlaceholderData && 'opacity-60')}>
+          <ChartCard title="CPU 使用率">
+            <TimeSeriesChart series={charts.cpu} format={pct} yMax={100} ariaLabel="CPU 使用率" />
+          </ChartCard>
+          <ChartCard title="記憶體使用率">
+            <TimeSeriesChart series={charts.mem} format={pct} yMax={100} ariaLabel="記憶體使用率" />
+          </ChartCard>
+          {charts.gpu.length > 0 && (
+            <ChartCard title="GPU 使用率（各卡）">
+              <TimeSeriesChart series={charts.gpu} format={pct} yMax={100} ariaLabel="GPU 使用率" />
+            </ChartCard>
+          )}
+          {charts.gpuMem.length > 0 && (
+            <ChartCard title="GPU 記憶體（各卡）">
+              <TimeSeriesChart series={charts.gpuMem} format={pct} yMax={100} ariaLabel="GPU 記憶體使用率" />
+            </ChartCard>
+          )}
+          <ChartCard title="磁碟使用率">
+            <TimeSeriesChart series={charts.disk} format={pct} yMax={100} ariaLabel="磁碟使用率" />
+          </ChartCard>
+          <ChartCard title="網路流量">
+            <TimeSeriesChart series={charts.net} format={(v) => fmtRate(v)} tickFormat={(v) => `${fmtBytesShort(v)}/s`} ariaLabel="網路流量（bytes/s）" />
+          </ChartCard>
+        </div>
+      )}
+    </Section>
+  )
+}
+
+// ---- page ----------------------------------------------------------------------------
+
+/** One host on one scrolling page: 規格與狀態, GPU, 使用者, 磁碟, 趨勢, with a sticky in-page nav. */
 export default function HostDetail() {
   const { name = '' } = useParams()
   const a = useAccess()
-  const tab = useHostTab()
+  const navigate = useNavigate()
   const q = useQuery({
     queryKey: ['host', name],
     queryFn: () => api.get<HostDetailT>(`/api/hosts/${encodeURIComponent(name)}`),
@@ -724,9 +734,11 @@ export default function HostDetail() {
   const { hash } = useLocation()
   const loaded = !!q.data
   useEffect(() => {
-    // #admin, #host-edit, #health links: the target exists only once the host has loaded
-    if (loaded && hash) document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView()
-  }, [loaded, hash, tab])
+    // #gpu, #users… links: the sections exist only once the host has loaded (#accounts, #health: older links)
+    if (!loaded || !hash) return
+    const id = { '#accounts': 'users', '#health': 'spec', '#admin': 'spec', '#metrics': 'trends' }[hash] ?? decodeURIComponent(hash.slice(1))
+    document.getElementById(id)?.scrollIntoView()
+  }, [loaded, hash])
 
   if (q.isError && q.error instanceof ApiError && q.error.status === 404) {
     return (
@@ -740,44 +752,26 @@ export default function HostDetail() {
 
   return (
     <QueryState query={q} skeleton={<SkeletonRows rows={10} />}>
-      {(h) => {
-        const s = h.status
-        return (
-          <>
-            <PageHeader
-              docTitle={`${TABS.find((t) => t.id === tab)?.label} · ${h.name}`}
-              title={
-                <span className="inline-flex items-center gap-2">
-                  <StatusDot state={!s || s.up === null ? 'unknown' : s.up ? 'up' : 'down'} className="size-2.5" />
-                  {h.name}
-                </span>
-              }
-              description={
-                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-                  {h.address !== h.name && <span className="font-mono">{h.address}</span>}
-                  <Pill tone="muted">{h.group}</Pill>
-                  <Pill tone={h.monitored ? 'ok' : 'muted'}>{h.monitored ? '監控中' : '未監控'}</Pill>
-                  {h.gpu_summary && <span className="text-muted-foreground">{h.gpu_summary}</span>}
-                </span>
-              }
-            >
-              <RouteTabs tabs={TABS} active={tab} label={`${h.name} 分頁`} />
-            </PageHeader>
-            {tab === 'gpu' ? (
-              <GpuTab h={h} />
-            ) : tab === 'users' ? (
-              <>
-                {h.monitored && <UsersPanel name={h.name} />}
-                <AccountsSection host={h} isAdmin={a.isAdmin} />
-              </>
-            ) : tab === 'disk' ? (
-              <DiskTab h={h} />
-            ) : (
-              <Overview h={h} isAdmin={a.isAdmin} />
-            )}
-          </>
-        )
-      }}
+      {(h) => (
+        <>
+          <PageHeader
+            docTitle={h.name}
+            title={
+              <span className="inline-flex items-center gap-2">
+                <StatusDot state={dotState(h)} className="size-2.5" />
+                {h.name}
+              </span>
+            }
+            actions={a.isAdmin && <HostActionsMenu host={h} accounts={h.accounts} onDeleted={() => navigate('/admin/hosts')} />}
+          />
+          <SectionNav items={SECTIONS} label={`${h.name} 段落`} />
+          <SpecSection h={h} isAdmin={a.isAdmin} />
+          <GpuSection h={h} />
+          <UsersSection h={h} isAdmin={a.isAdmin} />
+          <DiskSection h={h} />
+          <TrendsSection h={h} />
+        </>
+      )}
     </QueryState>
   )
 }

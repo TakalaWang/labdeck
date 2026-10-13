@@ -194,7 +194,7 @@ export function NotifySettingsSection() {
   }
 
   return (
-    <Section title="通知" id="notify" description="選擇要收到哪些個人通知；預設全部關閉。指派主機不另外通知：助教指派後會通知你，也可以隨時回到我的帳號查看。登記或申請被退回時，會寄信到登記時的 Email。">
+    <Section title="通知" id="notify" info="選擇要收到哪些個人通知；預設全部關閉。排程關機一律通知有帳號或正在使用那些主機的人。申請被退回時，會寄信到申請時的 Email。">
       <div className="grid gap-3 lg:grid-cols-2">
         {s.discord.available && <Discord s={s.discord} />}
         {s.email.available && <Email s={s.email} />}

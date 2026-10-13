@@ -44,7 +44,7 @@ export default function AdminAudit() {
   )
   return (
     <>
-      <PageHeader title="稽核紀錄" description="所有管理動作與帳號變更，每頁 100 筆，新到舊。" actions={pager} />
+      <PageHeader title="稽核紀錄" actions={pager} />
       <div className={cn('transition-opacity', q.isPlaceholderData && 'opacity-60')}>
         <QueryState query={q} skeleton={<SkeletonRows rows={12} />}>
           {(d) =>

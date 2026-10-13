@@ -28,8 +28,11 @@ export function ConfirmDialog({
   destructive = true,
   onConfirm,
   children,
+  open: openProp,
+  onOpenChange,
 }: {
-  trigger: ReactNode
+  /** omitted when the dialog is opened from elsewhere (e.g. a menu item) with `open` / `onOpenChange` */
+  trigger?: ReactNode
   title: string
   description?: ReactNode
   expected?: string
@@ -38,9 +41,16 @@ export function ConfirmDialog({
   onConfirm: () => Promise<unknown>
   /** extra fields between the description and the buttons (e.g. an optional reason) */
   children?: ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   const id = useId()
-  const [open, setOpen] = useState(false)
+  const [openState, setOpenState] = useState(false)
+  const open = openProp ?? openState
+  const setOpen = (o: boolean) => {
+    setOpenState(o)
+    onOpenChange?.(o)
+  }
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const ok = expected === undefined || typed === expected
@@ -66,7 +76,7 @@ export function ConfirmDialog({
         if (!o) setTyped('')
       }}
     >
-      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
+      {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

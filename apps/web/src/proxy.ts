@@ -4,35 +4,61 @@ import { type NextRequest, NextResponse } from 'next/server'
 // for Next.js's own inline bootstrap scripts ('strict-dynamic' lets them load the page chunks). No inline script
 // of ours, no external origins. Caddy keeps the same policy as a fallback for responses that don't set one.
 /**
- * Pages that moved into a tabbed section (docs/design.md, navigation): old path → [new path, ?tab=]. Their own
- * query parameters come along (/reports/gpu-monthly?month= → /usage?tab=monthly&month=), so bookmarks and the
- * links in notifications and the guide keep working.
+ * Old URLs → where that content lives now (docs/design.md 約定 H), so bookmarks and the links in old notifications
+ * and guides keep working. The page's own query parameters come along (/reports/gpu-monthly?month= →
+ * /hosts?tab=stats&month=). 使用量 (/usage and its tabs) moved into 主機 (cards, table, 使用統計) and the host pages;
+ * the host page's tabs became sections of one page (#gpu, #users, #disk).
  */
-export const MOVED: Record<string, [string, string]> = {
-  '/gpus': ['/usage', 'gpu'],
-  '/disk': ['/usage', 'disk'],
-  '/reports/gpu-monthly': ['/usage', 'monthly'],
+const SIMPLE: Record<string, [string, string | null]> = {
+  '/gpus': ['/hosts', null],
+  '/disk': ['/hosts', null],
+  '/reports/gpu-monthly': ['/hosts', 'stats'],
   '/calendar': ['/announcements', 'calendar'],
-  '/health': ['/admin/hosts', 'health'],
+  '/health': ['/admin/hosts', null],
+  '/guide': ['/help', null],
+  '/request': ['/apply', null],
   '/admin/accounts': ['/admin/people', 'accounts'],
   '/admin/jobs': ['/admin/ops', 'jobs'],
   '/admin/announcements': ['/admin/ops', 'announcements'],
   '/admin/guide': ['/admin/ops', 'guide'],
   '/admin/audit': ['/admin/ops', 'audit'],
-  '/admin/power': ['/admin/hosts', 'hosts'], // remote power control was removed
+  '/admin/power': ['/admin/hosts', null], // remote power control was removed
 }
+const HOST_TAB: Record<string, string> = { overview: 'spec', gpu: 'gpu', users: 'users', disk: 'disk' }
 
 /** Where an old URL lives now; null when it didn't move. */
 export function movedTo(pathname: string, search: URLSearchParams): string | null {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
-  const target = MOVED[path]
-  if (!target) return null
   const q = new URLSearchParams(search)
-  if (path === '/admin/accounts' && q.has('tab')) {
-    q.set('view', q.get('tab')!) // the old sub-tab (all, drift, uid…) is ?view= under 人員與帳號
+  const at = (to: string, tab: string | null) => {
+    q.delete('tab')
+    if (tab) q.set('tab', tab)
+    const qs = q.toString()
+    return qs ? `${to}?${qs}` : to
   }
-  q.set('tab', target[1])
-  return `${target[0]}?${q}`
+  if (path === '/usage') {
+    const monthly = q.get('tab') === 'monthly'
+    if (q.get('idle') === '1') q.set('free', '1') // 只看閒置 → 只看有空 GPU
+    q.delete('idle')
+    q.delete('q')
+    return at('/hosts', monthly ? 'stats' : null)
+  }
+  if (path === '/gpus' && q.get('idle') === '1') {
+    q.delete('idle')
+    q.set('free', '1')
+  }
+  if (path === '/admin/hosts') return q.has('tab') ? at('/admin/hosts', null) : null // 主機／健康 are one page now
+  const host = /^\/hosts\/([^/]+)$/.exec(path)
+  if (host && q.has('tab')) {
+    const section = HOST_TAB[q.get('tab')!]
+    q.delete('tab')
+    const qs = q.toString()
+    return `${path}${qs ? `?${qs}` : ''}${section ? `#${section}` : ''}`
+  }
+  const target = SIMPLE[path]
+  if (!target) return null
+  if (path === '/admin/accounts' && q.has('tab')) q.set('view', q.get('tab')!) // the old sub-tab (all, drift…) is ?view=
+  return at(target[0], target[1])
 }
 
 export function proxy(request: NextRequest) {

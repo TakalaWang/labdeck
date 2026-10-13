@@ -1,58 +1,63 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, BookOpen, CloudOff, Hourglass, KeyRound, LogIn, ShieldAlert, TriangleAlert, UserPlus } from 'lucide-react'
-import { lazy, Suspense, type ReactNode } from 'react'
+import {
+  Activity,
+  ArrowRight,
+  ClipboardList,
+  Cpu,
+  Gpu,
+  Hourglass,
+  KeyRound,
+  LifeBuoy,
+  LogIn,
+  ShieldAlert,
+  ShieldCheck,
+  TriangleAlert,
+  UserPlus,
+} from 'lucide-react'
+import { useMemo, type ReactNode } from 'react'
 import { Link, useSearchParams } from '@/lib/router'
 
-import { AnimatedNumber } from '@/components/animated-number'
 import { AnnouncementList } from '@/components/announcement-list'
+import { StatusMark } from '@/components/hint'
 import { PageHeader, Section } from '@/components/page'
 import { RegistrationStatus } from '@/components/registration-status'
-import AnimatedProgressBar from '@/components/smoothui/animated-progress-bar'
 import { ErrorState, SkeletonCards, SkeletonRows } from '@/components/states'
-import { Pill } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { useDocumentTitle } from '@/hooks/use-document-title'
 import { usePendingRequests } from '@/hooks/use-pending-requests'
 import { api, loginHref } from '@/lib/api'
-import { daysUntil, fmtDate } from '@/lib/format'
-import { ROLE_LABEL } from '@/lib/labels'
+import { daysUntil, fmtBytes, fmtCores, fmtDate } from '@/lib/format'
 import { useAccess } from '@/lib/session'
 import type { Announcement, Me, MyUsage, Summary } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
-// Recharts only loads with the charts, after the summary.
-const FleetOverview = lazy(() => import('@/components/fleet-overview'))
-
-function Stat({
-  label,
-  value,
-  total,
-  hint,
-  tone,
-  to,
-}: {
-  label: string
-  value: number | null
-  total: number
-  hint: ReactNode
-  tone: string
-  to: string
-}) {
-  const pct = value === null || total === 0 ? 0 : (value / total) * 100
+/** One line: how many GPUs are free right now, linking to 主機 (filtered to hosts with a free card). */
+function FreeGpus({ s }: { s: Summary }) {
+  const known = s.gpus_idle !== null
+  const pct = known && s.gpus_total ? ((s.gpus_idle ?? 0) / s.gpus_total) * 100 : 0
   return (
     <Link
-      to={to}
-      className="group flex flex-col gap-2 rounded-lg border bg-card p-4 transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      to="/hosts?free=1"
+      data-testid="home-free-gpus"
+      className="group flex items-center gap-3 rounded-lg border bg-card px-4 py-3 transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
-        <span>{label}</span>
-        <ArrowRight className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
-      </div>
-      <div className="flex items-baseline gap-1.5">
-        <AnimatedNumber value={value} className="text-3xl font-semibold tracking-tight" />
-        <span className="num text-sm text-muted-foreground">/ {total}</span>
-      </div>
-      <AnimatedProgressBar value={pct} color={tone} label={label} valueText={`${value ?? '—'} / ${total}`} />
-      <p className="text-xs text-muted-foreground">{hint}</p>
+      <Gpu className={cn('size-5 shrink-0', known && s.gpus_idle ? 'text-ok' : 'text-muted-foreground')} aria-hidden="true" />
+      <span className="min-w-0">
+        {known ? (
+          <>
+            現在有 <span className="num text-lg font-semibold text-ok-ink">{s.gpus_idle}</span>
+            <span className="num text-muted-foreground"> / {s.gpus_total}</span> 張 GPU 有空
+          </>
+        ) : (
+          <span className="text-muted-foreground">監控資料暫時無法取得，看不到有空的 GPU</span>
+        )}
+      </span>
+      {known && (
+        <span className="ml-auto hidden h-1.5 w-32 overflow-hidden rounded-full bg-track sm:block" aria-hidden="true">
+          <span className="block h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
+        </span>
+      )}
+      <ArrowRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5', !known && 'ml-auto')} aria-hidden="true" />
     </Link>
   )
 }
@@ -60,49 +65,116 @@ function Stat({
 /** How many announcements the home page shows before 「全部公告」. */
 const LATEST = 3
 
-/** 我的狀態: who I am here, until when, and what I'm running right now (the same query as /me). */
-function MyStatus() {
+/** 我的程序: what I'm running right now, per host (GPU cards first). */
+function MyProcesses() {
+  const q = useQuery({ queryKey: ['me', 'usage'], queryFn: () => api.get<MyUsage>('/api/me/usage'), refetchInterval: 15_000 })
+  const rows = useMemo(() => {
+    const u = q.data
+    if (!u) return []
+    const hosts = [...new Set([...u.gpu_processes.map((p) => p.host), ...u.cpu_mem.map((c) => c.host)])].sort()
+    return hosts.map((host) => {
+      const gpus = u.gpu_processes.filter((p) => p.host === host)
+      return {
+        host,
+        cards: [...new Set(gpus.map((p) => p.gpu))].sort((a, b) => a - b),
+        gpuMem: gpus.reduce((n, p) => n + p.mem_bytes, 0),
+        comms: [...new Set(gpus.map((p) => p.comm))],
+        cpu: u.cpu_mem.find((c) => c.host === host) ?? null,
+      }
+    })
+  }, [q.data])
+  return (
+    <section aria-labelledby="my-procs-title" className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4" data-testid="my-processes">
+      <h2 id="my-procs-title" className="flex items-center gap-2 text-base font-semibold">
+        <Activity className="size-4 text-muted-foreground" aria-hidden="true" /> 我的程序
+      </h2>
+      {q.isError ? (
+        <p className="text-sm text-muted-foreground">監控資料暫時無法取得。</p>
+      ) : !q.data ? (
+        <SkeletonRows rows={2} />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          目前沒有執行中的程序。
+          <Link to="/hosts?free=1" className="ml-1 font-medium text-primary hover:underline">
+            找空的 GPU
+          </Link>
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {rows.map((r) => (
+            <li key={r.host} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 first:pt-0 last:pb-0">
+              <Link to={`/hosts/${encodeURIComponent(r.host)}#users`} className="font-medium hover:underline">
+                {r.host}
+              </Link>
+              <span className="num flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                {r.cards.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-foreground" title={r.comms.join('、')}>
+                    <Gpu className="size-3.5 text-primary" aria-hidden="true" />
+                    GPU {r.cards.map((c) => `#${c}`).join(' ')} · {fmtBytes(r.gpuMem, 1)}
+                  </span>
+                )}
+                {r.cpu && (
+                  <span className="inline-flex items-center gap-1">
+                    <Cpu className="size-3.5" aria-hidden="true" />
+                    {fmtCores(r.cpu.cpu_cores)} · {fmtBytes(r.cpu.mem_bytes, 1)}
+                  </span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** 我的帳號 at a glance: account, role, expiry and the hosts I can log in to. */
+function MyAccountCard() {
   const a = useAccess()
-  const usage = useQuery({ queryKey: ['me', 'usage'], queryFn: () => api.get<MyUsage>('/api/me/usage'), refetchInterval: 15_000 })
+  const q = useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/api/me') })
   const u = a.user
   const days = daysUntil(u?.expires_at)
-  const gpuHosts = [...new Set(usage.data?.gpu_processes.map((p) => p.host))]
-  const gpus = new Set(usage.data?.gpu_processes.map((p) => `${p.host}/${p.gpu}`)).size
-  const cpuHosts = usage.data?.cpu_mem.map((c) => c.host) ?? []
+  const open = q.data?.accounts.filter((x) => x.desired === 'present') ?? []
   return (
-    <section aria-labelledby="my-status-title" className="flex flex-col gap-3 rounded-lg border bg-card p-4" data-testid="my-status">
+    <section aria-labelledby="my-account-title" className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-4" data-testid="my-status">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="my-status-title" className="text-base font-semibold">
-          我的狀態
+        <h2 id="my-account-title" className="flex items-center gap-2 text-base font-semibold">
+          <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" /> 我的帳號
         </h2>
-        {u && <Pill tone={u.role === 'admin' ? 'info' : 'muted'}>{ROLE_LABEL[u.role]}</Pill>}
-      </div>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
-        <dt className="text-muted-foreground">帳號</dt>
-        <dd className="font-mono">{u?.username}</dd>
-        <dt className="text-muted-foreground">到期日</dt>
-        <dd className={days !== null && days <= 30 ? 'text-warn-ink' : undefined}>
-          {u?.expires_at ? `${fmtDate(u.expires_at)}${days !== null && days >= 0 ? `（剩 ${days} 天）` : '（已過期）'}` : '不到期'}
-        </dd>
-        <dt className="text-muted-foreground">正在使用</dt>
-        <dd>
-          {usage.isError
-            ? '監控資料暫時無法取得'
-            : !usage.data
-              ? '…'
-              : gpus || cpuHosts.length
-                ? [gpus && `${gpus} 張 GPU（${gpuHosts.join('、')}）`, cpuHosts.length && `${cpuHosts.length} 台主機有程序`].filter(Boolean).join('；')
-                : '目前沒有執行中的程序'}
-        </dd>
-      </dl>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-sm">
-        <Link to="/me" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
-          <KeyRound className="size-3.5" aria-hidden="true" /> 我的帳號
-        </Link>
-        <Link to="/guide" className="inline-flex items-center gap-1 text-primary hover:underline">
-          <BookOpen className="size-3.5" aria-hidden="true" /> 新成員指南
+        <Link to="/me" className="inline-flex items-center gap-0.5 text-sm text-primary hover:underline">
+          管理 <ArrowRight className="size-3.5" aria-hidden="true" />
         </Link>
       </div>
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-mono text-base font-medium">{u?.username}</span>
+        {u?.role === 'admin' && <StatusMark icon={ShieldCheck} tone="info" label="管理員" />}
+        <span className={cn('text-sm', days !== null && days <= 30 ? 'font-medium text-warn-ink' : 'text-muted-foreground')}>
+          {u?.expires_at ? `${days !== null && days >= 0 ? `到 ${fmtDate(u.expires_at)}（剩 ${days} 天）` : '已過期'}` : '不到期'}
+        </span>
+      </p>
+      {q.data && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="我的主機">
+          {open.length === 0 ? (
+            <li className="text-sm text-muted-foreground">尚未開通任何主機</li>
+          ) : (
+            open.map((x) => (
+              <li key={x.host}>
+                <Link
+                  to={`/hosts/${encodeURIComponent(x.host)}`}
+                  className="inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-xs font-medium hover:border-primary/40"
+                >
+                  <span
+                    className={cn('size-1.5 rounded-full', x.exists && !x.locked ? 'bg-ok' : x.locked ? 'bg-destructive' : 'bg-warn')}
+                    aria-hidden="true"
+                  />
+                  {x.host}
+                  <span className="sr-only">（{x.exists && !x.locked ? '可使用' : x.locked ? '已鎖定' : '建立中'}）</span>
+                </Link>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
     </section>
   )
 }
@@ -147,7 +219,7 @@ function AccountSetupBanner() {
   return null
 }
 
-/** Admins: how many registrations / host requests wait on 待指派. */
+/** Admins: how many registrations / host requests wait on 待指派 (the only admin item on the home page). */
 function PendingRequestsCard() {
   const n = usePendingRequests()
   if (n === null) return null
@@ -155,15 +227,16 @@ function PendingRequestsCard() {
     <Link
       to="/admin/requests"
       data-testid="home-pending-requests"
-      className={
-        'group mb-4 flex items-center gap-3 rounded-lg border bg-card px-4 py-3 transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none'
-        + (n > 0 ? ' border-warn/50' : '')
-      }
+      className={cn(
+        'group flex items-center gap-3 rounded-lg border bg-card px-4 py-3 transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:w-60',
+        n > 0 && 'border-warn/50 bg-warn-soft/50',
+      )}
     >
-      <UserPlus className={n > 0 ? 'size-5 shrink-0 text-warn-ink' : 'size-5 shrink-0 text-muted-foreground'} aria-hidden="true" />
-      <span className="font-semibold">待指派 <span className="num">{n}</span> 筆</span>
-      <span className="text-sm text-muted-foreground">{n > 0 ? '新成員登記與主機申請等你處理' : '目前沒有待處理的登記或申請'}</span>
-      <ArrowRight className="ml-auto size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <UserPlus className={cn('size-5 shrink-0', n > 0 ? 'text-warn-ink' : 'text-muted-foreground')} aria-hidden="true" />
+      <span>
+        待指派 <span className="num text-lg font-semibold">{n}</span> 筆
+      </span>
+      <ArrowRight className="ml-auto size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
     </Link>
   )
 }
@@ -180,66 +253,34 @@ function MemberHome() {
 
   return (
     <>
-      <PageHeader title="首頁" description={a.user ? `${a.user.name || a.user.username}，你好。` : undefined} />
+      <PageHeader title="首頁" />
       <AccountSetupBanner />
-      <PendingRequestsCard />
       {days !== null && days <= 30 && (
         <div role="status" className="mb-4 rounded-lg border border-warn/40 bg-warn-soft px-4 py-3 text-sm text-warn-ink">
           你的實驗室帳號將於 <strong>{a.user?.expires_at}</strong> 到期
-          {days >= 0 ? `（剩 ${days} 天）` : '（已過期）'}，如需延長請聯絡網管。
+          {days >= 0 ? `（剩 ${days} 天）` : '（已過期）'}，如需延長請聯絡助教。
         </div>
       )}
-      {q.isError && !s ? (
-        <ErrorState error={q.error} onRetry={() => void q.refetch()} />
-      ) : !s ? (
-        <SkeletonCards count={2} className="lg:grid-cols-2" />
-      ) : (
-        <>
-          {!s.metrics_ok && (
-            <div role="status" className="mb-3 flex items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-4 py-2.5 text-sm text-warn-ink">
-              <CloudOff className="size-4 shrink-0" aria-hidden="true" /> 監控資料暫時無法取得，在線與閒置數量暫不顯示。
-            </div>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Stat
-              label="在線主機"
-              value={s.hosts_up}
-              total={s.hosts_total}
-              tone="var(--ok)"
-              to="/hosts"
-              hint={s.hosts_up === null ? '無法取得' : s.hosts_total - s.hosts_up > 0 ? `${s.hosts_total - s.hosts_up} 台離線或未監控` : '全部在線'}
-            />
-            <Stat
-              label="閒置 GPU"
-              value={s.gpus_idle}
-              total={s.gpus_total}
-              tone="var(--primary)"
-              to="/usage?tab=gpu"
-              hint="使用率 < 5% 且記憶體用量 < 1 GiB"
-            />
-          </div>
-        </>
-      )}
-
-      <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <Section
-          title="最新公告"
-          className="mt-0"
-          actions={
-            <Link to="/announcements" className="text-sm text-primary hover:underline">
-              全部公告與維護日曆
-            </Link>
-          }
-        >
-          {s ? <AnnouncementList items={s.announcements.slice(0, LATEST)} /> : <SkeletonRows rows={2} />}
-        </Section>
-        <MyStatus />
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+        <div className="min-w-0 flex-1">
+          {q.isError && !s ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : s ? <FreeGpus s={s} /> : <SkeletonRows rows={1} />}
+        </div>
+        <PendingRequestsCard />
       </div>
-      {s?.metrics_ok && (
-        <Suspense fallback={<SkeletonCards count={3} className="mt-8 lg:grid-cols-3" />}>
-          <FleetOverview />
-        </Suspense>
-      )}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <MyProcesses />
+        <MyAccountCard />
+      </div>
+      <Section
+        title="最新公告"
+        actions={
+          <Link to="/announcements" className="inline-flex items-center gap-0.5 text-sm text-primary hover:underline">
+            全部 <ArrowRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        }
+      >
+        {s ? <AnnouncementList items={s.announcements.slice(0, LATEST)} /> : <SkeletonRows rows={2} />}
+      </Section>
     </>
   )
 }
@@ -259,7 +300,7 @@ function Welcome({ children }: { children: ReactNode }) {
   return (
     <div className="rounded-xl border bg-card p-6 sm:p-8">
       <h1 className="text-2xl font-semibold tracking-tight">{a.siteName}</h1>
-      <p className="mt-2 max-w-prose text-muted-foreground">實驗室 GPU 主機的即時狀態、帳號登記與 SSH 金鑰管理。</p>
+      <p className="mt-2 max-w-prose text-muted-foreground">實驗室 GPU 主機的即時狀態、帳號申請與 SSH 金鑰管理。</p>
       <div className="mt-5">{children}</div>
     </div>
   )
@@ -336,19 +377,19 @@ function HomeBody() {
             <RegistrationStatus
               fallback={
                 <p className="text-sm">
-                  你已用 {a.oauthName} 登入（{a.session?.identity?.sso_id}），但尚未開通實驗室帳號：先登記需求，助教會為你建立帳號並指派主機。
+                  你已用 {a.oauthName} 登入（{a.session?.identity?.sso_id}），但尚未開通實驗室帳號：先到「申請」填寫需求，助教會為你建立帳號並指派主機。
                 </p>
               }
             />
             <div className="flex flex-wrap gap-2">
               <Button asChild size="lg">
-                <Link to="/request">
-                  <UserPlus /> 登記 / 查看進度
+                <Link to="/apply">
+                  <ClipboardList /> 申請 / 查看進度
                 </Link>
               </Button>
               <Button asChild size="lg" variant="outline">
-                <Link to="/guide">
-                  <BookOpen /> 新成員指南
+                <Link to="/help">
+                  <LifeBuoy /> 說明中心
                 </Link>
               </Button>
             </div>

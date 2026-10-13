@@ -1,7 +1,7 @@
 'use client'
 
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AppShell } from '@/components/layout/app-shell'
@@ -13,9 +13,8 @@ import { initTheme } from '@/lib/theme'
 initTheme()
 // Dev-only fixture API (NEXT_PUBLIC_MOCK=1 next dev): patches window.fetch for /api/*. The condition is
 // replaced at build time, so production builds drop the mocks chunk.
-if (process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_MOCK === '1') {
-  void import('@/mocks').then((m) => m.installMocks())
-}
+const MOCK = process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_MOCK === '1'
+const mocksReady: Promise<void> | null = MOCK ? import('@/mocks').then((m) => m.installMocks()) : null
 
 const MUTATION_ERROR = 'mutation-error'
 
@@ -42,6 +41,10 @@ function makeClient() {
 
 export default function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(makeClient)
+  // mock mode: no request may reach the real API before the fixtures are installed (it would log the page out)
+  const [ready, setReady] = useState(!mocksReady)
+  useEffect(() => void mocksReady?.then(() => setReady(true)), [])
+  if (!ready) return null
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider delayDuration={300}>

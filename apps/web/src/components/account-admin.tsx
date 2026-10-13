@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Lock, Trash2, UserPlus } from 'lucide-react'
+import { Lock, Trash2, UserMinus, UserPlus } from 'lucide-react'
 import { useId, useState } from 'react'
 
 import { PersonPicker } from '@/components/assign-hosts'
+import { IconButton } from '@/components/hint'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -161,9 +162,9 @@ export function RemoveAccountMenu({
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-muted-foreground" aria-label={`移除 ${username}`}>
-            移除 <ChevronDown className="size-3.5" aria-hidden="true" />
-          </Button>
+          <IconButton label={`移除 ${username}`} tooltip="移除（鎖定或刪除）" className="text-muted-foreground">
+            <UserMinus />
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuItem disabled={!!lockWhy} onSelect={() => setDialog('lock')} className="items-start">
@@ -208,9 +209,9 @@ export function AddUserToHost({ host, existing, onDone }: { host: string; existi
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          <UserPlus /> 新增使用者
-        </Button>
+        <IconButton label="新增使用者" variant="outline">
+          <UserPlus />
+        </IconButton>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

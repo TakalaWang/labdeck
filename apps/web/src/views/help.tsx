@@ -6,7 +6,7 @@ import { Link, useLocation } from '@/lib/router'
 import { Markdown } from '@/components/markdown'
 import { PageHeader } from '@/components/page'
 import { QueryState, SkeletonRows } from '@/components/states'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/hint'
 import { api } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
 import { useAccess } from '@/lib/session'
@@ -21,27 +21,30 @@ function useScrollToHash(ready: boolean) {
   }, [ready, hash])
 }
 
-export default function GuidePage() {
+/** 說明中心: the guide (built-in default or the admins' version) and the members-only section. */
+export default function HelpPage() {
   const a = useAccess()
   const q = useQuery({ queryKey: ['guide'], queryFn: () => api.get<Guide>('/api/guide') })
   useScrollToHash(q.isSuccess)
   return (
     <div className="max-w-3xl min-w-0">
       <PageHeader
-        title="新成員指南"
-        description={
-          q.data && !q.data.is_default
-            ? `最後更新：${fmtDateTime(q.data.updated_at)}（${q.data.updated_by}）`
-            : '從申請帳號到開始跑實驗。'
-        }
+        title="說明中心"
         actions={
-          a.isAdmin && (
-            <Button asChild size="sm" variant="outline">
-              <Link to="/admin/ops?tab=guide">
-                <Pencil /> 編輯
-              </Link>
-            </Button>
-          )
+          <>
+            {q.data && !q.data.is_default && (
+              <span className="text-xs text-muted-foreground" title={`最後更新：${fmtDateTime(q.data.updated_at)}（${q.data.updated_by}）`}>
+                {fmtDateTime(q.data.updated_at)} 更新
+              </span>
+            )}
+            {a.isAdmin && (
+              <IconButton label="編輯說明中心" variant="outline" size="icon-sm" asChild>
+                <Link to="/admin/ops?tab=guide">
+                  <Pencil />
+                </Link>
+              </IconButton>
+            )}
+          </>
         }
       />
       {/* min-w-0 below: a grid item is as wide as its widest <pre> line otherwise, and phones scroll sideways */}

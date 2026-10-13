@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { HomeOption } from '@/components/account-admin'
 import { Pill } from '@/components/status'
+import { IconButton } from '@/components/hint'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
@@ -184,24 +185,19 @@ export function RemovePersonDialog({ p, compact = false }: { p: Person; compact?
   const self = a.user?.id === p.id
   const who = p.name ? `${p.name}（${p.username}）` : p.username
   const button = (
-    <Button
-      size="sm"
+    <IconButton
+      label={`移除成員 ${p.username}`}
+      tooltip={self ? '不能移除自己' : '移除成員（畢業、離開）'}
       variant={compact ? 'ghost' : 'outline'}
-      disabled={self}
-      className={cn(compact ? 'h-7 px-2 text-muted-foreground' : 'text-destructive hover:text-destructive')}
-      aria-label={`移除成員 ${p.username}`}
+      aria-disabled={self || undefined}
+      onClick={self ? (e) => e.preventDefault() : undefined}
+      className={cn(compact ? 'text-muted-foreground' : 'text-destructive hover:text-destructive', self && 'cursor-not-allowed opacity-50')}
       data-testid="remove-person"
     >
-      <UserMinus /> {compact ? '移除' : '移除成員'}
-    </Button>
+      <UserMinus />
+    </IconButton>
   )
-  if (self) {
-    return (
-      <span title="不能移除自己" className="inline-flex">
-        {button}
-      </span>
-    )
-  }
+  if (self) return button
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{button}</DialogTrigger>

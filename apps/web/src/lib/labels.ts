@@ -20,9 +20,9 @@ export const JOB_KIND: Record<string, string> = {
   collect: '收集資料',
   agents: '安裝監控',
   users: '帳號同步',
+  shutdown: '排程關機',
   // removed with remote power control; old jobs still show in the history
   power: '電源控制（已停用）',
-  shutdown: '排程關機（已停用）',
   bmc_check: '檢查 IPMI（已停用）',
 }
 
@@ -57,7 +57,7 @@ export const AUDIT_ACTION: Record<string, string> = {
   expiry_reminder: '到期提醒',
   grant: '開通主機',
   revoke: '停用主機帳號',
-  guide_update: '編輯指南',
+  guide_update: '編輯說明中心',
   host_add: '新增主機',
   host_delete: '刪除主機',
   host_edit: '編輯主機',
@@ -77,11 +77,13 @@ export const AUDIT_ACTION: Record<string, string> = {
   person_update: '編輯人員',
   primary_import: '匯入主要使用者',
   primary_set: '設定主要使用者',
-  register: '登記',
-  register_update: '修改登記',
+  register: '申請帳號',
+  register_update: '修改帳號申請',
   request_assign: '指派',
   request_delete: '移除登記',
   request_reject: '退回',
+  shutdown_cancel: '取消排程關機',
+  shutdown_schedule: '排程關機',
   sso_link: '連結 SSO 身分',
   temp_password_ack: '已記下臨時密碼',
 }

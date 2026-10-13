@@ -10,7 +10,7 @@ export default function Announcements() {
   const q = useQuery({ queryKey: ['announcements'], queryFn: () => api.get<Announcement[]>('/api/announcements') })
   return (
     <div>
-      <PageHeader title="公告" description="進行中與即將開始的公告，新到舊排列。" />
+      <PageHeader title="公告" />
       <QueryState query={q} skeleton={<SkeletonRows rows={3} />}>
         {(items) => <AnnouncementList items={items} />}
       </QueryState>

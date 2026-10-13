@@ -38,6 +38,42 @@ export interface Announcement {
   created_by: string
   /** Maintenance window: affected hosts ([] = none named). */
   hosts: string[]
+  /** a scheduled shutdown (主機管理 → 排程關機) announced by this announcement */
+  shutdown: AnnouncementShutdown | null
+}
+
+export type ShutdownStatus = 'scheduled' | 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface AnnouncementShutdown {
+  at: ISODateTime
+  hosts: string[]
+  status: ShutdownStatus
+  job_id: number
+}
+
+/** GET /api/admin/shutdowns: one scheduled shutdown (id = its announcement). */
+export interface Shutdown {
+  id: number
+  hosts: string[]
+  at: ISODateTime
+  note: string | null
+  status: ShutdownStatus
+  job_id: number
+  created_by: string
+  created_at: ISODateTime
+  cancelled_by: string | null
+  cancelled_at: ISODateTime | null
+}
+
+/** GET /api/admin/shutdowns/preview?hosts=: who is on the hosts and who the notice reaches. */
+export interface ShutdownPreview {
+  metrics_ok: boolean
+  hosts: {
+    host: string
+    up: boolean | null
+    users: { user: string; processes: boolean; account: boolean; person: { id: number; username: string; name: string | null } | null }[]
+  }[]
+  recipients: { people: number; discord: number; email: number }
 }
 
 export interface Summary {
@@ -547,6 +583,7 @@ export type HealthKey =
   | 'gpu_missing'
   | 'driver_drift'
   | 'os_eol'
+  | 'monitoring'
 
 export interface HealthCheck {
   key: HealthKey
@@ -558,6 +595,8 @@ export interface HealthCheck {
 export interface HostHealth {
   host: string
   group: string
+  monitored: boolean
+  facts_at: ISODateTime | null
   checks: HealthCheck[]
 }
 

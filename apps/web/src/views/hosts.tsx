@@ -1,367 +1,462 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Download, Search } from 'lucide-react'
+import { ChartColumnBig, CircleDashed, Cpu, Download, LayoutGrid, Rows3, Search, Server, ServerOff, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
-import { HealthSummary } from '@/components/health'
-import { MoreGpusLink } from '@/components/more-gpus-link'
+import { GpuTile, GpuTileLegend } from '@/components/gpu-tile'
+import { IconButton } from '@/components/hint'
 import { PageHeader, TableWrap } from '@/components/page'
+import { TabbedPage, type TabDef } from '@/components/route-tabs'
+import AnimatedToggle from '@/components/smoothui/animated-toggle'
 import { SortHead } from '@/components/sort-head'
-import { Sparkline } from '@/components/sparkline'
-import { EmptyState, ErrorState, SkeletonRows } from '@/components/states'
-import { Meter, Pill, StatusDot, type DotState } from '@/components/status'
-import { Button } from '@/components/ui/button'
+import { EmptyState, ErrorState, SkeletonCards } from '@/components/states'
+import { Meter, StatusDot } from '@/components/status'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useSort } from '@/hooks/use-sort'
 import { api } from '@/lib/api'
-import { fmtRate } from '@/lib/format'
-import { useAccess } from '@/lib/session'
+import { byZone, fleet, type FleetHost } from '@/lib/fleet'
+import type { GpuBoard, Host } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import type { GpuBoard, HealthBoard, Host, HostHistory } from '@/lib/types'
+import UsageStats from '@/views/host-stats'
 
-type Row = {
-  name: string
-  group: string
-  address: string
-  state: DotState
-  cpu: number | null
-  mem: number | null
-  disk: number | null
-  gpu: number | null
-  gpuSummary: string | null
-  /** facts were collected at least once (else GPU/disk counts are unknown) */
-  collected: boolean
-  /** monitored and Prometheus answers, but this host hasn't been scraped yet */
-  noData: boolean
-  rx: number | null
-  tx: number | null
-  monitored: boolean
-  primary: Host['primary_users']
+const TABS: TabDef[] = [
+  { id: 'hosts', label: '主機', icon: Server },
+  { id: 'stats', label: '使用統計', icon: ChartColumnBig },
+]
+
+/** 主機: which GPUs are free right now and who is on the others (cards or a dense table), plus 使用統計. */
+export default function HostsPage() {
+  return <TabbedPage title="主機" tabs={TABS} render={(tab) => (tab === 'stats' ? <UsageStats /> : <HostBoard />)} />
 }
 
-function toRow(h: Host): Row {
-  const s = h.status
-  return {
-    name: h.name,
-    group: h.group,
-    address: h.address,
-    state: !s || s.up === null ? 'unknown' : s.up ? 'up' : 'down',
-    cpu: s?.cpu_pct ?? null,
-    mem: s?.mem_pct ?? null,
-    disk: s?.root_pct ?? null,
-    gpu: s?.gpu_util_avg ?? null,
-    gpuSummary: h.gpu_summary,
-    collected: h.facts_at !== null,
-    noData: s !== null && s.up === null,
-    rx: s?.net_rx_bps ?? null,
-    tx: s?.net_tx_bps ?? null,
-    monitored: h.monitored,
-    primary: h.primary_users,
-  }
-}
-
-/**
- * Phones (under sm): one card per host, the number people look for first — free GPUs — up front, then the load.
- */
-function HostCard({ r, free }: { r: Row; free: { idle: number; total: number } | undefined }) {
+/** Every GPU of the selection as one bar: in use | free | unavailable (offline, driver trouble). */
+function GpuStrip({ rows, hostsUp, hostsTotal }: { rows: FleetHost[]; hostsUp: number; hostsTotal: number }) {
+  const total = rows.reduce((n, r) => n + r.gpuTotal, 0)
+  const busy = rows.reduce((n, r) => n + r.busy, 0)
+  const free = rows.reduce((n, r) => n + r.free, 0)
+  const away = Math.max(0, total - busy - free)
+  const w = (n: number) => `${total ? (n / total) * 100 : 0}%`
+  const parts = [
+    { n: busy, label: '使用中', bar: 'bg-primary' },
+    { n: free, label: '有空', bar: 'bg-ok' },
+    { n: away, label: '無法使用', bar: 'bg-muted-foreground/30' },
+  ]
   return (
-    <li>
-      <Link
-        to={`/hosts/${encodeURIComponent(r.name)}`}
-        data-testid={`host-card-${r.name}`}
-        className="block rounded-lg border bg-card p-3 transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    <section aria-label="GPU 摘要" data-testid="gpu-strip" className="mb-5 rounded-lg border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+        <p className="flex items-baseline gap-1.5">
+          <span className="num text-2xl font-semibold tracking-tight text-ok-ink" data-testid="gpu-free">
+            {free}
+          </span>
+          <span className="text-sm text-muted-foreground">
+            / <span className="num">{total}</span> 張 GPU 有空
+          </span>
+        </p>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {parts.map((p) => (
+            <li key={p.label} className="inline-flex items-center gap-1.5">
+              <span className={cn('size-2 rounded-full', p.bar)} aria-hidden="true" />
+              {p.label} <span className="num font-medium">{p.n}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground sm:ml-auto">
+          <Server className="size-3.5" aria-hidden="true" />
+          在線 <span className="num font-medium text-foreground">{hostsUp}</span> / <span className="num">{hostsTotal}</span> 台
+        </p>
+      </div>
+      <div
+        className="mt-2.5 flex h-2 overflow-hidden rounded-full bg-track"
+        role="img"
+        aria-label={`GPU 共 ${total} 張：使用中 ${busy}、有空 ${free}、無法使用 ${away}`}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <StatusDot state={r.state} />
-              <span className="truncate font-medium">{r.name}</span>
-              <Pill tone="muted">{r.group}</Pill>
-            </div>
-            <p className="mt-0.5 truncate pl-4 text-xs text-muted-foreground">
-              {r.gpuSummary || (r.collected ? '無 GPU' : '尚未收集')}
-            </p>
+        {parts.map((p) => (
+          <span key={p.label} className={cn('h-full transition-[width] duration-500 ease-out motion-reduce:transition-none', p.bar)} style={{ width: w(p.n) }} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** Why a host shows no cards: offline, nvidia-smi failing, no data yet, not monitored, or no GPU at all. */
+function NoCards({ r }: { r: FleetHost }) {
+  const h = r.host
+  const cls = 'flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs'
+  if (r.state === 'down') {
+    return (
+      <p className={cn(cls, 'border-destructive/30 bg-crit-soft text-destructive')}>
+        <ServerOff className="size-3.5 shrink-0" aria-hidden="true" /> 離線
+      </p>
+    )
+  }
+  if (r.board?.up && r.board.nvidia_ok === false) {
+    return (
+      <p className={cn(cls, 'border-warn/40 bg-warn-soft text-warn-ink')}>
+        <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" /> nvidia-smi 異常，GPU 狀態不明
+      </p>
+    )
+  }
+  if (!h.gpu_summary && h.facts_at) {
+    return (
+      <p className={cn(cls, 'bg-muted/40 text-muted-foreground')}>
+        <Cpu className="size-3.5 shrink-0" aria-hidden="true" /> 純 CPU 主機
+      </p>
+    )
+  }
+  return (
+    <p className={cn(cls, 'bg-muted/40 text-muted-foreground')}>
+      <CircleDashed className="size-3.5 shrink-0" aria-hidden="true" /> {!h.monitored ? '未監控' : '尚無資料'}
+    </p>
+  )
+}
+
+function FreeBadge({ r }: { r: FleetHost }) {
+  if (!r.gpuTotal) return null
+  const known = r.gpus.length > 0
+  return (
+    <span
+      data-testid={`host-free-${r.host.name}`}
+      className={cn(
+        'num inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium',
+        !known ? 'bg-muted text-muted-foreground' : r.free > 0 ? 'bg-ok-soft text-ok-ink' : 'bg-secondary text-muted-foreground',
+      )}
+      title={known ? `${r.free} 張空閒，共 ${r.gpuTotal} 張` : `共 ${r.gpuTotal} 張，目前狀態不明`}
+    >
+      {known ? (
+        <>
+          <span className="text-sm font-semibold">{r.free}</span>
+          <span className="opacity-80">/ {r.gpuTotal} 空</span>
+        </>
+      ) : (
+        <>— / {r.gpuTotal}</>
+      )}
+    </span>
+  )
+}
+
+/** A host as a card: every GPU as a tile, then small CPU / RAM / disk meters. */
+function HostCard({ r }: { r: FleetHost }) {
+  const h = r.host
+  const s = h.status
+  const href = `/hosts/${encodeURIComponent(h.name)}`
+  return (
+    <li data-testid={`host-card-${h.name}`} className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <StatusDot state={r.state} />
+            <Link to={href} className="truncate font-semibold hover:underline focus-visible:underline">
+              {h.name}
+            </Link>
           </div>
-          {free && free.total > 0 ? (
-            <div className="shrink-0 text-right">
-              <span className={cn('num text-xl font-semibold', free.idle > 0 ? 'text-ok-ink' : 'text-muted-foreground')}>{free.idle}</span>
-              <span className="num text-xs text-muted-foreground"> / {free.total}</span>
-              <p className="text-xs text-muted-foreground">張 GPU 空閒</p>
-            </div>
-          ) : r.gpuSummary ? (
-            <p className="shrink-0 text-xs text-muted-foreground">空閒卡數未知</p>
-          ) : null}
+          <p className="mt-0.5 truncate pl-4 text-xs text-muted-foreground">{h.gpu_summary || (h.facts_at ? 'CPU' : '尚未收集')}</p>
         </div>
-        {r.state === 'up' ? (
-          <dl className="mt-3 grid grid-cols-3 gap-3 text-xs">
-            {([['CPU', r.cpu], ['記憶體', r.mem], ['根目錄', r.disk]] as const).map(([k, v]) => (
-              <div key={k} className="min-w-0">
-                <dt className="mb-0.5 text-muted-foreground">{k}</dt>
-                <dd>
-                  <Meter label={`${r.name} ${k}`} value={v} />
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <p className={cn('mt-2 text-xs', r.state === 'down' ? 'font-medium text-destructive' : 'text-muted-foreground')}>
-            {r.state === 'down' ? '離線（node_exporter 無回應）' : !r.monitored ? '未安裝監控' : r.noData ? '尚無資料' : '無法取得監控資料'}
-          </p>
-        )}
-        {r.primary.length > 0 && (
-          <p className="mt-2 truncate text-xs text-muted-foreground">主要使用者：{r.primary.map((u) => u.username).join('、')}</p>
-        )}
-      </Link>
+        <FreeBadge r={r} />
+      </div>
+      {r.gpus.length > 0 ? (
+        <ul className={cn('grid gap-1.5', r.gpus.length === 3 ? 'grid-cols-3' : 'grid-cols-4')} aria-label={`${h.name} 的 GPU`}>
+          {r.gpus.map((g) => (
+            <GpuTile key={g.uuid || g.index} host={h.name} gpu={g} />
+          ))}
+        </ul>
+      ) : (
+        <NoCards r={r} />
+      )}
+      {s?.up && (
+        <dl className="mt-auto grid grid-cols-3 gap-2 border-t pt-2.5 text-[11px]">
+          {(
+            [
+              ['CPU', s.cpu_pct],
+              ['記憶體', s.mem_pct],
+              ['磁碟', s.root_pct],
+            ] as const
+          ).map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd>
+                <Meter label={`${h.name} ${k}`} value={v} className="gap-1" />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </li>
   )
 }
 
-const SPARK_PERIOD = '過去 6 小時'
-// under the meter, same width as its bar (the value column is w-10 + gap-2); hidden on phones
-const SPARK = 'mt-1 hidden h-4 w-[calc(100%-3rem)] sm:block'
+type TableRowT = {
+  name: string
+  zone: string
+  r: FleetHost
+  free: number | null
+  gpu: number | null
+  cpu: number | null
+  mem: number | null
+  disk: number | null
+  users: string
+}
 
-export default function Hosts() {
-  const { isAdmin } = useAccess()
+/** The dense view: one sortable row per host. */
+function HostTable({ rows }: { rows: FleetHost[] }) {
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
-  const group = params.get('group') ?? 'all'
-  const [q, setQ] = useState(params.get('q') ?? '')
-  const query = useQuery({
-    queryKey: ['hosts'],
-    queryFn: () => api.get<Host[]>('/api/hosts'),
-    refetchInterval: 30_000,
-  })
-  // Row sparklines: one batched range query for all hosts (5-minute points), refreshed every 5 minutes.
-  const history = useQuery({
-    queryKey: ['host-history', '6h'],
-    queryFn: () => api.get<HostHistory>('/api/metrics/history/hosts?range=6h'),
-    refetchInterval: 300_000,
-  }).data?.hosts
-  // admins: the routine health checks of each host in one column (details on the host page and in 主機管理 → 健康)
-  const health = useQuery({
-    queryKey: ['health'],
-    queryFn: () => api.get<HealthBoard>('/api/admin/health'),
-    enabled: isAdmin,
-    refetchInterval: 60_000,
-  }).data
-  const checksOf = useMemo(() => new Map((health?.hosts ?? []).map((h) => [h.host, h.checks])), [health])
-  // free GPUs per host for the phone cards (the GPU board's query, shared with 使用量 → GPU 即時)
-  const gpus = useQuery({ queryKey: ['gpus'], queryFn: () => api.get<GpuBoard>('/api/metrics/gpus'), refetchInterval: 30_000 }).data
-  const freeOf = useMemo(
-    () => new Map((gpus?.hosts ?? []).map((h) => [h.host, { idle: h.gpus.filter((g) => g.idle).length, total: h.gpus.length }])),
-    [gpus],
+  const data = useMemo<TableRowT[]>(
+    () =>
+      rows.map((r) => ({
+        name: r.host.name,
+        zone: r.zone,
+        r,
+        free: r.gpus.length ? r.free : null,
+        gpu: r.host.status?.gpu_util_avg ?? null,
+        cpu: r.host.status?.cpu_pct ?? null,
+        mem: r.host.status?.mem_pct ?? null,
+        disk: r.host.status?.root_pct ?? null,
+        users: r.gpuUsers.join('、'),
+      })),
+    [rows],
   )
+  const sort = useSort(data, 'zone', 'asc')
+  const head = (k: keyof TableRowT & string, label: string, className?: string) => (
+    <SortHead active={sort.key === k} dir={sort.dir} onClick={() => sort.toggle(k)} className={className}>
+      {label}
+    </SortHead>
+  )
+  return (
+    <TableWrap>
+      <Table className="min-w-[960px]" data-testid="host-table">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            {head('name', '主機', 'sticky left-0 z-10 bg-muted')}
+            {head('zone', '區域')}
+            <TableHead>GPU</TableHead>
+            {head('free', '有空')}
+            <TableHead>GPU 使用者</TableHead>
+            {head('gpu', 'GPU 平均', 'w-32')}
+            {head('cpu', 'CPU', 'w-32')}
+            {head('mem', '記憶體', 'w-32')}
+            {head('disk', '磁碟', 'w-32')}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sort.sorted.map((t) => {
+            const up = t.r.state === 'up'
+            return (
+              <TableRow
+                key={t.name}
+                data-testid={`host-row-${t.name}`}
+                className="group cursor-pointer"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('a,button')) return
+                  navigate(`/hosts/${encodeURIComponent(t.name)}`)
+                }}
+              >
+                <TableCell className="sticky left-0 z-10 bg-card group-hover:bg-muted">
+                  <span className="flex items-center gap-2">
+                    <StatusDot state={t.r.state} />
+                    <Link to={`/hosts/${encodeURIComponent(t.name)}`} className="font-medium hover:underline focus-visible:underline">
+                      {t.name}
+                    </Link>
+                  </span>
+                </TableCell>
+                <TableCell className="text-muted-foreground">{t.zone}</TableCell>
+                <TableCell className="text-xs">{t.r.host.gpu_summary || <span className="text-muted-foreground">—</span>}</TableCell>
+                <TableCell>
+                  <FreeBadge r={t.r} />
+                </TableCell>
+                <TableCell className="max-w-48 truncate text-xs" title={t.users || undefined}>
+                  {t.users || <span className="text-muted-foreground">—</span>}
+                </TableCell>
+                {up ? (
+                  <>
+                    <TableCell>
+                      {t.r.gpuTotal ? <Meter label={`${t.name} GPU 平均`} value={t.gpu} tone="info" /> : <span className="text-xs text-muted-foreground">—</span>}
+                    </TableCell>
+                    <TableCell>
+                      <Meter label={`${t.name} CPU`} value={t.cpu} />
+                    </TableCell>
+                    <TableCell>
+                      <Meter label={`${t.name} 記憶體`} value={t.mem} />
+                    </TableCell>
+                    <TableCell>
+                      <Meter label={`${t.name} 磁碟`} value={t.disk} />
+                    </TableCell>
+                  </>
+                ) : (
+                  <TableCell colSpan={4} className={cn('text-xs', t.r.state === 'down' ? 'font-medium text-destructive' : 'text-muted-foreground')}>
+                    {t.r.state === 'down' ? '離線' : !t.r.host.monitored ? '未監控' : '尚無資料'}
+                  </TableCell>
+                )}
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </TableWrap>
+  )
+}
 
-  const groups = useMemo(() => [...new Set((query.data ?? []).map((h) => h.group))].sort(), [query.data])
-  const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    return (query.data ?? [])
-      .filter((h) => group === 'all' || h.group === group)
-      .filter(
-        (h) =>
-          !needle ||
-          h.name.toLowerCase().includes(needle) ||
-          h.address.toLowerCase().includes(needle) ||
-          (h.gpu_summary ?? '').toLowerCase().includes(needle),
-      )
-      .map(toRow)
-  }, [query.data, group, q])
-  const sort = useSort(rows, 'name', 'asc')
-  const up = rows.filter((r) => r.state === 'up').length
+/** All zones or one: a segmented row of filter buttons (scrolls sideways on phones). */
+function ZoneFilter({ zones, value, onChange }: { zones: string[]; value: string; onChange: (z: string) => void }) {
+  if (zones.length < 2) return null
+  return (
+    <div role="group" aria-label="區域" className="-mx-1 flex max-w-full overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="inline-flex shrink-0 rounded-md bg-muted p-0.5">
+        {['all', ...zones].map((z) => (
+          <button
+            key={z}
+            type="button"
+            aria-pressed={value === z}
+            data-testid={`zone-${z}`}
+            onClick={() => onChange(z)}
+            className={cn(
+              'h-7 rounded-[5px] px-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+              value === z ? 'bg-background text-foreground shadow-xs ring-1 ring-border' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {z === 'all' ? '全部區域' : z}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
-  const setGroup = (g: string) => {
+function HostBoard() {
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'table' ? 'table' : 'cards'
+  const zone = params.get('zone') ?? 'all'
+  const freeOnly = params.get('free') === '1'
+  const [q, setQ] = useState(params.get('q') ?? '')
+  const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params)
-    if (g === 'all') next.delete('group')
-    else next.set('group', g)
+    if (v === null) next.delete(k)
+    else next.set(k, v)
     setParams(next, { replace: true })
   }
+  const hosts = useQuery({ queryKey: ['hosts'], queryFn: () => api.get<Host[]>('/api/hosts'), refetchInterval: 30_000 })
+  const gpus = useQuery({ queryKey: ['gpus'], queryFn: () => api.get<GpuBoard>('/api/metrics/gpus'), refetchInterval: 15_000 })
+
+  const all = useMemo(() => (hosts.data ? fleet(hosts.data, gpus.data) : []), [hosts.data, gpus.data])
+  const zones = useMemo(() => [...new Set(all.map((r) => r.zone))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [all])
+  const inZone = useMemo(() => all.filter((r) => zone === 'all' || r.zone === zone), [all, zone])
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    return inZone
+      .filter((r) => !freeOnly || r.free > 0)
+      .filter(
+        (r) =>
+          !needle ||
+          r.host.name.toLowerCase().includes(needle) ||
+          (r.host.gpu_summary ?? '').toLowerCase().includes(needle) ||
+          r.gpuUsers.some((u) => u.toLowerCase().includes(needle)),
+      )
+  }, [inZone, freeOnly, q])
 
   return (
     <>
-      <PageHeader
-        title="主機"
-        description={query.data ? `${rows.length} 台，${up} 台在線 · 每 30 秒更新` : '每 30 秒更新'}
-        actions={
-          <>
-            <MoreGpusLink />
-            <Button variant="outline" size="sm" asChild>
-              <a href="/api/hosts.csv" download>
-                <Download /> 匯出 CSV
-              </a>
-            </Button>
-          </>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
-              type="search"
-              aria-label="搜尋主機"
-              placeholder="搜尋名稱、位址或 GPU 型號"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              className="h-8 pl-8"
-            />
+      <PageHeader title="主機">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <ZoneFilter zones={zones} value={zone} onChange={(z) => set('zone', z === 'all' ? null : z)} />
+          <div className="flex items-center gap-2">
+            <AnimatedToggle id="free-only" size="sm" checked={freeOnly} onChange={(v) => set('free', v ? '1' : null)} />
+            <Label htmlFor="free-only">只看有空 GPU</Label>
           </div>
-          <Select value={group} onValueChange={setGroup}>
-            <SelectTrigger size="sm" className="w-40" aria-label="群組">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部群組</SelectItem>
-              {groups.map((g) => (
-                <SelectItem key={g} value={g}>
-                  {g}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                type="search"
+                aria-label="搜尋主機、GPU 型號或使用者"
+                placeholder="主機、型號或使用者"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                className="h-8 pl-8"
+              />
+            </div>
+            <div role="group" aria-label="顯示方式" className="inline-flex shrink-0 rounded-md border p-0.5">
+              <IconButton
+                label="卡片"
+                aria-pressed={view === 'cards'}
+                size="icon-xs"
+                className={cn(view === 'cards' && 'bg-muted text-foreground')}
+                onClick={() => set('view', null)}
+                data-testid="view-cards"
+              >
+                <LayoutGrid />
+              </IconButton>
+              <IconButton
+                label="表格"
+                aria-pressed={view === 'table'}
+                size="icon-xs"
+                className={cn(view === 'table' && 'bg-muted text-foreground')}
+                onClick={() => set('view', 'table')}
+                data-testid="view-table"
+              >
+                <Rows3 />
+              </IconButton>
+            </div>
+            <IconButton label="匯出 CSV" variant="outline" className="shrink-0" asChild>
+              <a href="/api/hosts.csv" download>
+                <Download />
+              </a>
+            </IconButton>
+          </div>
         </div>
       </PageHeader>
 
-      {query.isError && query.data && <ErrorState error={query.error} className="mb-3" />}
-      {!query.data ? (
-        query.isError ? (
-          <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        ) : (
-          <SkeletonRows rows={8} />
-        )
-      ) : rows.length === 0 ? (
-        <EmptyState title={query.data.length === 0 ? '尚未新增主機' : '沒有符合條件的主機'}>
-          {query.data.length === 0 ? '管理員可在「主機管理」新增主機。' : q.trim() ? '試著清除搜尋字詞或切換群組。' : '試著切換群組。'}
-        </EmptyState>
+      {hosts.isError && !hosts.data ? (
+        <ErrorState error={hosts.error} onRetry={() => void hosts.refetch()} />
+      ) : !hosts.data ? (
+        <SkeletonCards count={6} className="lg:grid-cols-3" />
       ) : (
         <>
-        <ul className="grid gap-2 sm:hidden" aria-label="主機" data-testid="host-cards">
-          {sort.sorted.map((r) => (
-            <HostCard key={r.name} r={r} free={freeOf.get(r.name)} />
-          ))}
-        </ul>
-        <TableWrap className="hidden sm:block">
-          <Table className="min-w-[1100px]">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <SortHead active={sort.key === 'name'} dir={sort.dir} onClick={() => sort.toggle('name')} className="sticky left-0 z-10 bg-muted">
-                  主機
-                </SortHead>
-                <SortHead active={sort.key === 'cpu'} dir={sort.dir} onClick={() => sort.toggle('cpu')} className="w-36">
-                  CPU
-                </SortHead>
-                <SortHead active={sort.key === 'mem'} dir={sort.dir} onClick={() => sort.toggle('mem')} className="w-36">
-                  記憶體
-                </SortHead>
-                <SortHead active={sort.key === 'disk'} dir={sort.dir} onClick={() => sort.toggle('disk')} className="w-36">
-                  根目錄
-                </SortHead>
-                <SortHead active={sort.key === 'gpu'} dir={sort.dir} onClick={() => sort.toggle('gpu')} className="w-52">
-                  GPU
-                </SortHead>
-                <TableHead className="w-36">網路</TableHead>
-                {isAdmin && <TableHead className="w-28">健康</TableHead>}
-                <TableHead className="w-36">主要使用者</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sort.sorted.map((r) => (
-                <TableRow
-                  key={r.name}
-                  data-testid={`host-row-${r.name}`}
-                  className="group cursor-pointer"
-                  onClick={(e) => {
-                    if ((e.target as HTMLElement).closest('a,button')) return
-                    navigate(`/hosts/${encodeURIComponent(r.name)}`)
-                  }}
-                >
-                  <TableCell className="sticky left-0 z-10 bg-card group-hover:bg-muted">
-                    <div className="flex items-center gap-2">
-                      <StatusDot state={r.state} />
-                      <Link to={`/hosts/${encodeURIComponent(r.name)}`} className="font-medium hover:underline focus-visible:underline">
-                        {r.name}
-                      </Link>
-                      <Pill tone="muted" className="hidden sm:inline-flex">{r.group}</Pill>
+          {gpus.isError && <ErrorState error={gpus.error} className="mb-4" />}
+          <GpuStrip rows={inZone} hostsUp={inZone.filter((r) => r.state === 'up').length} hostsTotal={inZone.length} />
+          {rows.length === 0 ? (
+            <EmptyState title={all.length === 0 ? '尚未新增主機' : freeOnly && !q.trim() ? '目前沒有空的 GPU' : '沒有符合條件的主機'}>
+              {all.length === 0 ? (
+                '管理員在「主機管理」新增主機後會列在這裡。'
+              ) : freeOnly && !q.trim() ? (
+                <>
+                  所有 GPU 都在使用中，稍後再看看。需要長期使用其他主機請到
+                  <Link to="/apply" className="mx-1 font-medium text-primary hover:underline">
+                    申請
+                  </Link>
+                  。
+                </>
+              ) : (
+                '試著清除搜尋字詞或切換區域。'
+              )}
+            </EmptyState>
+          ) : view === 'table' ? (
+            <HostTable rows={rows} />
+          ) : (
+            <div className="flex flex-col gap-6">
+              {byZone(rows).map(([z, list], i) => {
+                const free = list.reduce((n, r) => n + r.free, 0)
+                const total = list.reduce((n, r) => n + r.gpuTotal, 0)
+                return (
+                  <section key={z} aria-labelledby={`zone-${z}-title`} data-testid={`zone-section-${z}`}>
+                    <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <h2 id={`zone-${z}-title`} className="text-base font-semibold">
+                        {z}
+                      </h2>
+                      <span className="num text-xs text-muted-foreground">
+                        {list.length} 台{total > 0 && ` · ${free} / ${total} 張 GPU 有空`}
+                      </span>
+                      {i === 0 && <GpuTileLegend className="ml-auto hidden sm:inline-flex" />}
                     </div>
-                    {r.address !== r.name && (
-                      <div className="mt-0.5 pl-4 font-mono text-xs text-muted-foreground">{r.address}</div>
-                    )}
-                  </TableCell>
-                  {r.state === 'unknown' ? (
-                    <TableCell colSpan={3} className="text-xs text-muted-foreground">
-                      {!r.monitored ? '未安裝監控' : r.noData ? '尚無資料' : '無法取得監控資料'}
-                    </TableCell>
-                  ) : r.state === 'down' ? (
-                    <TableCell colSpan={3} className="text-xs font-medium text-destructive">
-                      離線（node_exporter 無回應）
-                    </TableCell>
-                  ) : (
-                    <>
-                      <TableCell>
-                        <Meter label={`${r.name} CPU`} value={r.cpu} />
-                        <Sparkline values={history?.[r.name]?.cpu_pct} label={`${r.name} CPU`} period={SPARK_PERIOD} className={SPARK} />
-                      </TableCell>
-                      <TableCell>
-                        <Meter label={`${r.name} 記憶體`} value={r.mem} />
-                      </TableCell>
-                      <TableCell>
-                        <Meter label={`${r.name} 根目錄`} value={r.disk} />
-                      </TableCell>
-                    </>
-                  )}
-                  <TableCell>
-                    <div className="text-xs">
-                      {r.gpuSummary || <span className="text-muted-foreground">{r.collected ? '無 GPU' : '尚未收集'}</span>}
-                    </div>
-                    {r.gpuSummary && r.state === 'up' && (
-                      <>
-                        <Meter label={`${r.name} GPU 平均使用率`} value={r.gpu} tone="info" className="mt-1" />
-                        {history?.[r.name]?.gpu_util && (
-                          <Sparkline values={history[r.name].gpu_util} label={`${r.name} GPU 平均使用率`} period={SPARK_PERIOD} className={SPARK} />
-                        )}
-                      </>
-                    )}
-                  </TableCell>
-                  <TableCell className="num text-xs">
-                    {r.state !== 'up' ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <div className="flex flex-col gap-0.5">
-                        <span className="inline-flex items-center gap-1">
-                          <ArrowDown className="size-3 text-muted-foreground" aria-label="接收" />
-                          {fmtRate(r.rx)}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <ArrowUp className="size-3 text-muted-foreground" aria-label="傳送" />
-                          {fmtRate(r.tx)}
-                        </span>
-                      </div>
-                    )}
-                  </TableCell>
-                  {isAdmin && (
-                    <TableCell>
-                      {checksOf.has(r.name) ? (
-                        <HealthSummary host={r.name} checks={checksOf.get(r.name)!} />
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                  )}
-                  <TableCell className="text-xs" title={r.primary.map((u) => u.username).join('、') || undefined}>
-                    {r.primary.length === 0 ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <>
-                        {r.primary.slice(0, 2).map((u) => u.username).join('、')}
-                        {r.primary.length > 2 && <span className="ml-1 text-muted-foreground">+{r.primary.length - 2}</span>}
-                      </>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableWrap>
+                    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] items-stretch gap-3">
+                      {list.map((r) => (
+                        <HostCard key={r.host.name} r={r} />
+                      ))}
+                    </ul>
+                  </section>
+                )
+              })}
+            </div>
+          )}
         </>
       )}
     </>

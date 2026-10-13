@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, ShieldCheck, Star, UserPlus } from 'lucide-react'
+import { Ban, CircleCheck, Hourglass, KeyRound, Lock, RefreshCw, ShieldCheck, ShieldPlus, Star, UserMinus, UserPlus } from 'lucide-react'
 import { useId, useState, type FormEvent } from 'react'
 import { Link, useParams } from '@/lib/router'
 import { toast } from 'sonner'
@@ -7,10 +7,10 @@ import { toast } from 'sonner'
 import { RemoveAccountMenu } from '@/components/account-admin'
 import { AssignHostPicker } from '@/components/assign-hosts'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { IconButton, StatusMark } from '@/components/hint'
 import { PageHeader, Section, TableWrap } from '@/components/page'
 import { RemovePersonDialog } from '@/components/remove-person'
 import { QueryState, SkeletonRows } from '@/components/states'
-import { Pill } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useJobToast } from '@/hooks/use-job-toast'
 import { api } from '@/lib/api'
 import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from '@/lib/format'
-import { DESIRED_LABEL, ROLE_LABEL, personStatus } from '@/lib/labels'
+import { DESIRED_LABEL, personStatus } from '@/lib/labels'
 import { useAccess } from '@/lib/session'
 import type { AssignResult, JobIdMaybe, Person, PersonDetail, PersonInput, PersonStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -90,11 +90,22 @@ function EditForm({ p, oauthName, isSelf }: { p: Person; oauthName: string; isSe
   )
 }
 
+/** A person's status as an icon: 啟用、鎖定 or 已移除 (the words in the tooltip). */
+export function PersonState({ p }: { p: Person }) {
+  const s = personStatus(p)
+  if (p.removed_at) return <StatusMark icon={UserMinus} tone="muted" label={s.label} testId="person-state" />
+  return p.status === 'active' ? (
+    <StatusMark icon={CircleCheck} tone="ok" label={s.label} testId="person-state" />
+  ) : (
+    <StatusMark icon={Lock} tone="muted" label={s.label} testId="person-state" />
+  )
+}
+
 /**
  * 設為管理員: a confirm dialog naming the person. There is no way back on the web (api.md 人員): only the server CLI
  * (labdeck demote-admin) removes admin rights, so the dialog says so.
  */
-export function PromoteButton({ p }: { p: Person }) {
+export function PromoteButton({ p, compact = false }: { p: Person; compact?: boolean }) {
   const qc = useQueryClient()
   const m = useMutation({
     mutationFn: () => api.post<Person>(`/api/admin/people/${p.id}/promote`),
@@ -109,18 +120,19 @@ export function PromoteButton({ p }: { p: Person }) {
   const blocked = p.status !== 'active' ? '已鎖定' : days !== null && days < 0 ? '已到期' : null
   const who = p.name ? `${p.name}（${p.username}）` : p.username
   const button = (
-    <Button size="sm" variant="outline" disabled={!!blocked} data-testid="promote">
-      <ShieldCheck /> 設為管理員
-    </Button>
+    <IconButton
+      label={`將 ${p.username} 設為管理員`}
+      tooltip={blocked ? `${blocked}的人員不能設為管理員` : '設為管理員'}
+      variant={compact ? 'ghost' : 'outline'}
+      aria-disabled={!!blocked || undefined}
+      className={cn(blocked && 'cursor-not-allowed opacity-50')}
+      onClick={blocked ? (e) => e.preventDefault() : undefined}
+      data-testid="promote"
+    >
+      <ShieldPlus />
+    </IconButton>
   )
-  if (blocked) {
-    // a disabled button gets no pointer events: the reason sits on its wrapper
-    return (
-      <span title={`${blocked}的人員不能設為管理員`} className="inline-flex">
-        {button}
-      </span>
-    )
-  }
+  if (blocked) return button
   return (
     <ConfirmDialog
       trigger={button}
@@ -176,7 +188,7 @@ function Grants({ d }: { d: PersonDetail }) {
             <TableRow>
               <TableHead className="w-16">啟用</TableHead>
               <TableHead>主機</TableHead>
-              <TableHead>群組</TableHead>
+              <TableHead>區域</TableHead>
               <TableHead>主機上的帳號</TableHead>
               <TableHead>主要使用者</TableHead>
               <TableHead>備註</TableHead>
@@ -212,21 +224,19 @@ function Grants({ d }: { d: PersonDetail }) {
                     <span className="inline-flex items-center gap-2">
                       <span className="font-mono">{a.username}</span>
                       {a.desired === 'locked' ? (
-                        <Pill tone="muted">停用</Pill>
+                        <StatusMark icon={Ban} tone="muted" label="停用" />
                       ) : !a.exists ? (
-                        <Pill tone="warn">待建立</Pill>
+                        <StatusMark icon={Hourglass} tone="warn" label="待建立" />
                       ) : a.locked ? (
-                        <Pill tone="crit">鎖定</Pill>
+                        <StatusMark icon={Lock} tone="crit" label="鎖定" />
                       ) : (
-                        <Pill tone="ok">正常</Pill>
+                        <StatusMark icon={CircleCheck} tone="ok" label="正常" />
                       )}
                     </span>
                   </TableCell>
                   <TableCell>
                     {a.primary ? (
-                      <span className="inline-flex items-center gap-1 text-xs">
-                        <Star className="size-3.5 fill-warn text-warn" aria-hidden="true" /> 是
-                      </span>
+                      <StatusMark icon={Star} tone="warn" label="主要使用者" className="[&_svg]:fill-warn" />
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
@@ -245,7 +255,6 @@ function Grants({ d }: { d: PersonDetail }) {
         <Button variant="outline" disabled={sync.isPending} onClick={() => sync.mutate()}>
           <RefreshCw className={cn(sync.isPending && 'animate-spin')} /> 同步
         </Button>
-        <span className="text-xs text-muted-foreground">取消勾選 = 停用（鎖定）該主機帳號，不會刪除；重新勾選 = 恢復。更新後按「同步」並確認預覽才會套用。</span>
       </div>
     </>
   )
@@ -297,25 +306,35 @@ export default function AdminPerson() {
       {(d) => (
         <>
           <PageHeader
-            title={d.person.username}
-            description={
-              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>UID {d.person.uid ?? '未定'}</span>
-                <Pill tone={personStatus(d.person).tone}>{personStatus(d.person).label}</Pill>
-                <Pill tone={d.person.role === 'admin' ? 'info' : 'muted'}>{ROLE_LABEL[d.person.role]}</Pill>
-                <span>建立於 {fmtDate(d.person.created_at)}</span>
+            docTitle={d.person.username}
+            title={
+              <span className="inline-flex items-center gap-2">
+                <span className="font-mono">{d.person.username}</span>
+                <PersonState p={d.person} />
+                {d.person.role === 'admin' && <StatusMark icon={ShieldCheck} tone="info" label="管理員" />}
               </span>
             }
             actions={
               <>
-                <Button variant="ghost" size="sm" asChild>
-                  <Link to="/admin/people">← 人員列表</Link>
-                </Button>
                 <PromoteButton p={d.person} />
                 <RemovePersonDialog p={d.person} />
               </>
             }
           />
+          <dl className="-mt-2 mb-6 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {(
+              [
+                ['姓名', d.person.name || '—'],
+                ['UID', d.person.uid ?? '未定'],
+                ['建立', fmtDate(d.person.created_at)],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k} className="flex gap-1.5">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="num">{v}</dd>
+              </div>
+            ))}
+          </dl>
           {d.person.removed_at && (
             <p className="mb-6 rounded-lg border bg-muted/40 px-4 py-3 text-sm" data-testid="removed-banner">
               已於 {fmtDate(d.person.removed_at)} 移除：SSO 身分與通知連結已清除，無法以成員登入；紀錄保留供查詢。
@@ -327,11 +346,11 @@ export default function AdminPerson() {
           </Section>
           <Section
             title="指派主機"
-            description="新增主機的唯一方式：立即建立或開通這個人在選定主機的帳號，每台一個只動這個帳號的工作，不需預覽（不寄信，請自行告知對方）。"
+            info="新增主機的唯一方式：立即建立或開通這個人在選定主機的帳號，每台一個只動這個帳號的工作，不需預覽（不寄信，請自行告知對方）。"
           >
             <QuickAssign key={d.person.id} d={d} />
           </Section>
-          <Section title="停用／恢復主機帳號" description="只能停用或恢復已開通的主機帳號；新增主機請用上方「指派主機」。">
+          <Section title="停用／恢復主機帳號" info="只能停用或恢復已開通的主機帳號；新增主機請用上方「指派主機」。取消勾選 = 停用（鎖定）該主機帳號，不會刪除；重新勾選 = 恢復。更新後按「同步」並確認預覽才會套用。">
             <Grants key={JSON.stringify(d.accounts)} d={d} />
           </Section>
           <Section title="SSH 金鑰">
@@ -346,7 +365,9 @@ export default function AdminPerson() {
                       <TableHead>指紋</TableHead>
                       <TableHead>註解</TableHead>
                       <TableHead>新增時間</TableHead>
-                      <TableHead>狀態</TableHead>
+                      <TableHead className="w-10">
+                        <span className="sr-only">狀態</span>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -356,7 +377,7 @@ export default function AdminPerson() {
                         <TableCell className="font-mono text-xs">{k.fingerprint}</TableCell>
                         <TableCell>{k.comment || '—'}</TableCell>
                         <TableCell>{fmtDateTime(k.added_at)}</TableCell>
-                        <TableCell>{k.state === 'active' ? <Pill tone="ok">有效</Pill> : <Pill tone="muted">已撤銷</Pill>}</TableCell>
+                        <TableCell>{k.state === 'active' ? <StatusMark icon={KeyRound} tone="ok" label="有效" /> : <StatusMark icon={Ban} tone="muted" label="已撤銷" />}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -364,7 +385,7 @@ export default function AdminPerson() {
               </TableWrap>
             )}
           </Section>
-          <Section title="主機帳號" description="每一列的「移除」：鎖定（停止登入、保留檔案）或刪除這台主機上的帳號，都會先產生預覽工作。">
+          <Section title="主機帳號" info="每一列的「移除」：鎖定（停止登入、保留檔案）或刪除這台主機上的帳號，都會先產生預覽工作。">
             {d.accounts.length === 0 ? (
               <p className="text-sm text-muted-foreground">尚未開通任何主機。</p>
             ) : (

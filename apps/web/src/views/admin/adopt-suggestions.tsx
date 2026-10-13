@@ -20,7 +20,7 @@ function Conflicts({ items }: { items: AdoptConflict[] }) {
   return (
     <Section
       title={`無法批次認領（${items.length}）`}
-      description="同名但 UID 不同（不一定是同一人），或 UID 也被別的帳號使用；請到「UID 衝突」逐台確認後單筆認領。"
+      info="同名但 UID 不同（不一定是同一人），或 UID 也被別的帳號使用；請到「UID 衝突」逐台確認後單筆認領。"
     >
       <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
         {items.map((c) => (

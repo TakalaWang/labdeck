@@ -2,11 +2,10 @@
 
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  BookOpen,
-  ChartColumnBig,
   ClipboardList,
   House,
   KeyRound,
+  LifeBuoy,
   LogIn,
   LogOut,
   Megaphone,
@@ -61,16 +60,16 @@ import { toast } from 'sonner'
 type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean; section?: string; also?: string[]; badge?: number | null }
 
 const HOME: NavItem = { to: '/', label: '首頁', icon: House, end: true }
+const HOSTS: NavItem = { to: '/hosts', label: '主機', icon: Server }
+const APPLY: NavItem = { to: '/apply', label: '申請', icon: ClipboardList }
 const ANNOUNCEMENTS: NavItem = { to: '/announcements', label: '公告與維護', icon: Megaphone }
-const GUIDE: NavItem = { to: '/guide', label: '新成員指南', icon: BookOpen }
+const HELP: NavItem = { to: '/help', label: '說明中心', icon: LifeBuoy }
+const ME: NavItem = { to: '/me', label: '我的帳號', icon: KeyRound }
 
-const OVERVIEW: NavItem[] = [
-  HOME,
-  { to: '/hosts', label: '主機', icon: Server },
-  { to: '/usage?tab=gpu', section: '/usage', label: '使用量', icon: ChartColumnBig },
-  ANNOUNCEMENTS,
-  { to: '/me', label: '我的帳號', icon: KeyRound },
-]
+/** docs/design.md 約定 H: members see six pages; an SSO identity that isn't a member yet four (申請 = 登記). */
+const MEMBER: NavItem[] = [HOME, HOSTS, APPLY, ANNOUNCEMENTS, HELP, ME]
+const IDENTITY: NavItem[] = [HOME, APPLY, ANNOUNCEMENTS, HELP]
+const ANON: NavItem[] = [HOME, ANNOUNCEMENTS]
 
 const ADMIN: NavItem[] = [
   { to: '/admin/requests', label: '待指派', icon: UserPlus },
@@ -79,12 +78,12 @@ const ADMIN: NavItem[] = [
   { to: '/admin/ops', label: '維運', icon: Wrench, also: ['/admin/jobs'] },
 ]
 
-function NavGroup({ label, items }: { label: string; items: NavItem[] }) {
+function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
   const { pathname } = useLocation()
   const { setOpenMobile, isMobile } = useSidebar()
   return (
     <SidebarGroup>
-      <SidebarGroupLabel>{label}</SidebarGroupLabel>
+      {label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
       <SidebarGroupContent>
         <SidebarMenu>
           {items.map((item) => {
@@ -140,14 +139,7 @@ function AppSidebar() {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        {a.isPending ? null : a.isMember ? (
-          <NavGroup label="總覽" items={OVERVIEW} />
-        ) : (
-          <NavGroup label="總覽" items={[HOME, ANNOUNCEMENTS]} />
-        )}
-        {a.loggedIn && !a.isMember && (
-          <NavGroup label="我的" items={[{ to: '/request', label: '登記', icon: ClipboardList }, GUIDE]} />
-        )}
+        {!a.isPending && <NavGroup items={a.isMember ? MEMBER : a.loggedIn ? IDENTITY : ANON} />}
         {a.isAdmin && <NavGroup label="管理" items={admin} />}
       </SidebarContent>
       <SidebarFooter />
@@ -203,25 +195,23 @@ function UserMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           {a.isMember ? (
-            <>
-              <DropdownMenuItem asChild>
-                <Link to="/me">
-                  <KeyRound /> 我的帳號
-                </Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/guide">
-                  <BookOpen /> 新成員指南
-                </Link>
-              </DropdownMenuItem>
-            </>
+            <DropdownMenuItem asChild>
+              <Link to="/me">
+                <KeyRound /> 我的帳號
+              </Link>
+            </DropdownMenuItem>
           ) : (
             <DropdownMenuItem asChild>
-              <Link to="/request">
-                <ClipboardList /> 登記
+              <Link to="/apply">
+                <ClipboardList /> 申請
               </Link>
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem asChild>
+            <Link to="/help">
+              <LifeBuoy /> 說明中心
+            </Link>
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void logout()}>
             <LogOut /> 登出
           </DropdownMenuItem>

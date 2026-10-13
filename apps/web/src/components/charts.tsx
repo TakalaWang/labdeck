@@ -1,11 +1,11 @@
 // Recharts via the shadcn `chart` component. Only imported by lazily-loaded routes,
 // so recharts stays out of the initial bundle.
 import { useMemo } from 'react'
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis } from 'recharts'
 
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { fmtAxisTime, fmtDateTime } from '@/lib/format'
-import type { Grid, Point, Values } from '@/lib/types'
+import type { Point } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 /** Series color i: the five theme chart tokens, then evenly rotated hues. */
@@ -160,93 +160,6 @@ export function RankBarChart({
           {valueLabel && <LabelList dataKey="_label" position="right" className="fill-muted-foreground text-[11px]" />}
         </Bar>
       </BarChart>
-    </ChartContainer>
-  )
-}
-
-export type StackSeries = { name: string; values: Values; color: string }
-
-/** Stacked areas on one time grid (e.g. GPUs in use + idle); a null value leaves a gap. */
-export function StackedAreaChart({
-  grid,
-  series,
-  format,
-  ariaLabel,
-  className,
-}: {
-  grid: Grid
-  series: StackSeries[]
-  format: (v: number) => string
-  ariaLabel: string
-  className?: string
-}) {
-  const { rows, config, span } = useMemo(() => {
-    const n = Math.max(0, ...series.map((s) => s.values.length))
-    const rows = Array.from({ length: n }, (_, i) => {
-      const row: Record<string, number | null> = { t: grid.start + i * grid.step }
-      series.forEach((s, k) => {
-        row[`s${k}`] = s.values[i] ?? null
-      })
-      return row
-    })
-    const config: ChartConfig = {}
-    series.forEach((s, k) => {
-      config[`s${k}`] = { label: s.name, color: s.color }
-    })
-    return { rows, config, span: grid.end - grid.start }
-  }, [grid.start, grid.step, grid.end, series])
-
-  if (!series.some((s) => s.values.some((v) => v !== null))) {
-    return (
-      <div className={cn('flex h-48 items-center justify-center rounded-md bg-muted/40 text-sm text-muted-foreground', className)}>
-        此區間沒有資料
-      </div>
-    )
-  }
-  return (
-    <ChartContainer config={config} className={cn('aspect-auto h-48 w-full', className)} role="img" aria-label={ariaLabel}>
-      <AreaChart data={rows} margin={{ top: 6, right: 8, bottom: 0, left: 0 }} accessibilityLayer>
-        <CartesianGrid vertical={false} strokeDasharray="3 3" />
-        <XAxis
-          dataKey="t"
-          type="number"
-          domain={['dataMin', 'dataMax']}
-          scale="time"
-          tickLine={false}
-          axisLine={false}
-          minTickGap={40}
-          tickMargin={6}
-          tickFormatter={(t: number) => fmtAxisTime(t, span)}
-        />
-        <YAxis width={36} tickLine={false} axisLine={false} allowDecimals={false} tickCount={4} tickFormatter={(v: number) => format(v)} />
-        <ChartTooltip
-          content={
-            <ChartTooltipContent
-              indicator="line"
-              valueFormatter={format}
-              labelFormatter={(_, payload) => {
-                const t = payload?.[0]?.payload?.t as number | undefined
-                return t ? fmtDateTime(new Date(t * 1000).toISOString()) : ''
-              }}
-            />
-          }
-        />
-        <ChartLegend content={<ChartLegendContent />} />
-        {series.map((_, k) => (
-          <Area
-            key={k}
-            dataKey={`s${k}`}
-            stackId="a"
-            type="linear"
-            stroke={`var(--color-s${k})`}
-            fill={`var(--color-s${k})`}
-            fillOpacity={0.35}
-            strokeWidth={1.25}
-            connectNulls={false}
-            isAnimationActive={false}
-          />
-        ))}
-      </AreaChart>
     </ChartContainer>
   )
 }
