@@ -1,5 +1,6 @@
 import {
-  type DB, KEY_TYPES, type Row, STATUS, ValueErr, config, describeJob, failureSummary, hostStatus, inventory, iso, PromError, pyRound,
+  type DB, KEY_TYPES, type Row, STATUS, ValueErr, config, describeJob, failureSummary, hostStatus, inventory, iso, notifications as nt,
+  PromError, pyRound,
 } from '@labdeck/core'
 import { HttpError } from './http.ts'
 
@@ -11,8 +12,22 @@ export function userJson(p: Row) {
   return Object.fromEntries(USER_FIELDS.map((k) => [k, p[k] ?? null]))
 }
 
-// shutdown_job_id / shutdown_cancel* of announcements made before scheduled shutdowns were removed are no longer read.
-export const ANN_SQL = 'SELECT a.* FROM announcements a'
+// A scheduled shutdown's announcement: its shutdown job. Old-format shutdown jobs (action / delay_min, from before
+// the redesign) are not read: those announcements read as plain ones.
+export const ANN_SQL = `SELECT a.*, j.id AS sd_job, j.status AS sd_status, j.run_at AS sd_at FROM announcements a
+                        LEFT JOIN jobs j ON j.id = a.shutdown_job_id AND j.kind = 'shutdown'
+                         AND json_extract(j.args_json, '$.action') IS NULL`
+
+const SHUTDOWN_STATUS: Record<string, string> = { queued: 'scheduled', running: 'running', ok: 'done', failed: 'failed', cancelled: 'cancelled' }
+
+/** Announcement.shutdown (api.md 排程關機); null for other announcements. */
+function shutdownOf(a: Row) {
+  if (!a.sd_job) return null
+  return {
+    at: iso(a.sd_at), hosts: String(a.hosts).split(','), job_id: a.sd_job as number,
+    status: a.shutdown_cancelled_at ? 'cancelled' : (SHUTDOWN_STATUS[a.sd_status] ?? 'failed'),
+  }
+}
 
 /** Announcement (api.md). */
 export function annJson(a: Row) {
@@ -24,11 +39,23 @@ export function annJson(a: Row) {
     ends_at: iso(a.ends_at),
     created_by: a.created_by,
     hosts: a.hosts ? String(a.hosts).split(',') : [],
+    shutdown: shutdownOf(a),
   }
 }
 
+/** Shutdown (api.md 排程關機): its announcement (id) and its job; `cancelled_by` comes from the audit (ANN_SQL + column). */
+export function shutdownJson(a: Row) {
+  const sd = shutdownOf(a)!
+  return {
+    id: a.id, hosts: sd.hosts, at: sd.at, note: nt.shutdownNote(a.body), status: sd.status, job_id: sd.job_id,
+    created_by: a.created_by, created_at: iso(a.created_at), cancelled_by: a.cancelled_by ?? null, cancelled_at: iso(a.shutdown_cancelled_at),
+  }
+}
+
+/** Ongoing and upcoming; a cancelled shutdown is gone at once (its ends_at is the cancel time). */
 export function currentAnnouncements(con: DB, now: string) {
-  return con.all(`${ANN_SQL} WHERE a.ends_at IS NULL OR a.ends_at >= ? ORDER BY a.id DESC`, now).map(annJson)
+  return con.all(`${ANN_SQL} WHERE (a.ends_at IS NULL OR a.ends_at >= ?) AND a.shutdown_cancelled_at IS NULL ORDER BY a.id DESC`, now)
+    .map(annJson)
 }
 
 /** gpuBoard's hosts: [name, group, GPUs the last collect saw] of the monitored hosts. */

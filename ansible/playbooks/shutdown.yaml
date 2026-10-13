@@ -1,0 +1,24 @@
+# Scheduled shutdown (docs/api.md 排程關機): the runner runs it at the scheduled time, only for the job of a
+# scheduled shutdown nobody cancelled. Warns logged-in users, then powers off. No power-on: someone starts the host
+# on site. `shutdown` is resolved through PATH (sudo's secure_path), so the e2e fake host can stub it.
+- name: Scheduled shutdown
+  hosts: "{{ target_hosts }}"
+  serial: 1
+  become: true
+  tasks:
+    - name: Validate arguments
+      ansible.builtin.assert:
+        that:
+          - target_hosts | length > 0
+
+    - name: Warn logged-in users
+      ansible.builtin.command:
+        argv: [wall, "LabDeck 排程關機：本機即將關機，請儲存工作"]
+      changed_when: false
+
+    # In the background after a short delay: the dropped SSH connection must not fail the task.
+    - name: Power off
+      ansible.builtin.shell: sleep 2 && shutdown -h now
+      async: 30
+      poll: 0
+      changed_when: true

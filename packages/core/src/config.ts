@@ -20,13 +20,14 @@ export const SSO_ID_RE = /^[A-Za-z0-9._-]{1,64}$/
 
 /**
  * The only playbooks the runner will ever execute (relative to the ansible dir). Jobs of removed kinds
- * (power, shutdown, bmc_check: remote power control, removed for now) stay in the DB for the job history,
- * but validateJob and the runner refuse them.
+ * (power, bmc_check: remote power control) stay in the DB for the job history, but validateJob and the runner
+ * refuse them. shutdown: a scheduled shutdown (api.md 排程關機); old-format rows of it fail validateJob.
  */
 export const PLAYBOOKS: Record<string, string> = {
   collect: 'playbooks/collect.yaml',
   agents: 'playbooks/monitoring_agents.yaml',
   users: 'playbooks/users.yaml',
+  shutdown: 'playbooks/shutdown.yaml',
 }
 
 /** Signs sessions and calendar tokens. Production refuses to start without a real one (next build excepted). */

@@ -45,18 +45,64 @@
 
 `Announcement`：
 ```json
-{"id": 1, "title": "…", "body": "…", "starts_at": "…", "ends_at": "…", "created_by": "alice", "hosts": ["gpu01"]}
+{"id": 1, "title": "…", "body": "…", "starts_at": "…", "ends_at": "…", "created_by": "alice", "hosts": ["gpu01"],
+ "shutdown": null | {"at": "…", "hosts": ["gpu01"], "status": "scheduled", "job_id": 12}}
 ```
-`hosts`：維護影響的主機（選填，清冊順序；`[]` = 沒有指定），只用於標示（維護日曆、iCal），不會對主機做任何事。
-排程關機已移除：舊公告的 `announcements.shutdown_*` 欄位留在 DB 但不再讀取，它們的 `shutdown` job 只留在工作紀錄。
+`hosts`：維護影響的主機（選填，清冊順序；`[]` = 沒有指定），只用於標示（維護日曆、iCal），一般公告不會對主機做任何事。
+`shutdown`：這則公告是排程關機（見下）時的關機時間、主機、狀態（同 `Shutdown.status`）與 job；其他公告為 `null`。
+重新設計前的舊排程關機（job 參數有 `action`／`delay_min`）不讀取，那些公告的 `shutdown` 為 `null`，它們的 job 只留在工作紀錄。
 
 | 方法 | 路徑 | 權限 | body → 回應 |
 |---|---|---|---|
-| GET | `/api/announcements` | public | → `[Announcement]`（進行中 + 未來的，新到舊） |
+| GET | `/api/announcements` | public | → `[Announcement]`（進行中 + 未來的，新到舊；已取消的排程關機不列） |
 | GET | `/api/admin/announcements` | admin | → `[Announcement]`（全部） |
-| POST | `/api/admin/announcements` | admin | `{title, body, starts_at, ends_at, hosts?: [name]}` → `Announcement`（`hosts` 有不在清冊的主機 `400`）；帶非 null 的 `shutdown`（已移除的排程關機）`400`「已不支援排程關機」，其他未知欄位忽略；寫稽核 `announce`、通知網管 Discord（`[公告] <標題>`、`時間：MM/DD HH:MM – MM/DD HH:MM`、有主機時 `影響主機：…`、內容）與訂閱維護通知的成員（標題只在主旨／Discord 粗體第一行，內文不重複） |
+| POST | `/api/admin/announcements` | admin | `{title, body, starts_at, ends_at, hosts?: [name]}` → `Announcement`（`hosts` 有不在清冊的主機 `400`）；帶非 null 的 `shutdown` `400`「排程關機請到主機管理選取主機後設定」，其他未知欄位忽略；寫稽核 `announce`、通知網管 Discord（`[公告] <標題>`、`時間：MM/DD HH:MM – MM/DD HH:MM`、有主機時 `影響主機：…`、內容）與訂閱維護通知的成員（標題只在主旨／Discord 粗體第一行，內文不重複） |
 
-`/api/admin/announcements/{id}/cancel-shutdown` 已移除（`404`）。
+`/api/admin/announcements/{id}/cancel-shutdown` 已移除（`404`），改用 `/api/admin/shutdowns/{id}/cancel`。
+
+## 排程關機（admin）
+
+網管在主機管理選取主機、設定時間；runner 到時以 `shutdown` job（`playbooks/shutdown.yaml`：`wall` 警告後 `shutdown -h now`）關機。**不會遠端開機**。
+每個排程關機 = 一則公告（維護窗口：標題 `排程關機：gpu01、gpu02`、內容 = 網管的備註（選填）+ 固定一句
+「到時系統會自動關機，請在這之前儲存工作、結束程式；關機後要由管理員到現場開機。」、`starts_at` = 關機時間、`ends_at` = `null`、`hosts` = 這些主機）
+\+ 一個 `shutdown` job（`run_at` = 關機時間，參數只有 `target_hosts`）。公告照常出現在公告列表、維護日曆與 iCal；不另寄「維護通知」也沒有 24 小時前提醒（`reminded_at` 建立時即設定），
+改發下面的統一通知。
+
+`Shutdown`：
+```json
+{"id": 7, "hosts": ["gpu01", "gpu02"], "at": "2026-10-14T15:00:00+08:00", "note": "換 UPS", "status": "scheduled",
+ "job_id": 12, "created_by": "alice", "created_at": "…", "cancelled_by": null, "cancelled_at": null}
+```
+`id` = 公告的 id；`note` = 網管的備註（沒有為 `""`）；`status`：`scheduled`（job 等待中）｜`running`｜`done`（job 成功）｜`failed`｜`cancelled`（已取消，不論 job 狀態）。
+
+| 方法 | 路徑 | body → 回應 |
+|---|---|---|
+| GET | `/api/admin/shutdowns/preview?hosts=gpu01,gpu02` | → 見下；沒有主機或有不在清冊的主機 `400` |
+| GET | `/api/admin/shutdowns` | → `[Shutdown]`：尚未執行（`scheduled`、`running`）的在前（時間近到遠），再來是關機時間在近 30 天內的（新到舊） |
+| POST | `/api/admin/shutdowns` | `{hosts: [name], at: "now" \| "YYYY-MM-DDTHH:MM", note?}` → `Shutdown`；`at` 也接受秒與時區（同公告的時間），須在現在 − 1 分鐘到 90 天內（`"now"` = 立即）；`hosts` 去重、清冊順序，空的或有不在清冊的主機 `400`；有主機已在另一個尚未執行（job `queued`、未取消）的排程關機中 `409`。公告、job（稽核 `enqueue`）與稽核 `shutdown_schedule`（`{hosts, at, job, note?}`）在同一個 transaction；之後發統一通知（`scheduled`） |
+| POST | `/api/admin/shutdowns/{id}/cancel` | → `Shutdown`；只在 job 仍是 `queued` 時（條件式更新）：job 改為 `cancelled`、`shutdown_cancelled_at` 與公告的 `ends_at` 設為現在（公告從目前的列表消失；iCal 的 VEVENT 加 `STATUS:CANCELLED`）、稽核 `shutdown_cancel`（`{job}`）、統一通知（`cancelled`）；已開始執行 `409`「已開始執行，無法取消」、已取消 `409`、不存在 `404` |
+
+`GET /api/admin/shutdowns/preview`：
+```json
+{"metrics_ok": true,
+ "hosts": [{"host": "gpu01", "up": true,
+            "users": [{"user": "alice", "processes": true, "account": true, "person": {"id": 3, "username": "alice", "name": "Alice"} | null}]}],
+ "recipients": {"people": 4, "discord": 2, "email": 3}}
+```
+`users`（依名稱排序）= 現在在這台有程序的使用者（`/api/metrics/hosts/{name}/users` 同一組資料；不含 `system`、`root`、bot 與 `RESERVED_USERS`）∪ 這台的受管帳號（`desired=present`）；
+`person`：這台主機上該帳號的人員，否則同名的人員。Prometheus 無法連線時 `metrics_ok: false`、`up: null`，`users` 只有受管帳號。
+`recipients` = 統一通知會送到的人數（`discord`：其中連結 Discord 的人，`DISCORD_WEBHOOK_URL` 未設定時 0；`email`：其中有 Email 的人，未設定 SMTP 時 0）。
+
+**統一通知**（`packages/core` `notifications.shutdownNotice`；不是選項，同退回通知，一律發送；經 outbox 由 runner 送出、失敗重試）：
+- 受影響的人 = 啟用中、在這些主機有受管帳號（`desired=present`）的人員 ∪ 現在在這些主機有程序的人（主機上的帳號名稱 → 該帳號的人員，否則同名人員）。
+- **一則** Discord 貼文到實驗室頻道（`DISCORD_WEBHOOK_URL`；不需要 Discord 登入設定）：開頭 `@` 提及每一位連結 Discord 的受影響者，
+  `allowed_mentions: {"parse": [], "users": [id…]}`；沒有人連結時照樣發（不提及任何人）。outbox 一列：`channel=discord`、`person_id` NULL、`event=shutdown`、
+  `to_addr = "channel:<id>,<id>…"`、dedupe `shutdown:<公告 id>:<scheduled|cancelled>`。這則就是網管頻道的公告，不另發 `[公告]`。
+- 每位有 Email 的受影響者**一封**信（有設定 SMTP 時；寄到通知地址，否則 SSO email）：`event=shutdown`、dedupe `shutdown:<公告 id>:<stage>:<person id>`。
+- 主旨 `[站名] 排程關機：gpu01、gpu02 於 10/14 15:00`／`[站名] 取消排程關機：gpu01、gpu02 於 10/14 15:00`；內文：主機、時間（取消時「原定關機時間：…（已取消，不會關機）」）、
+  備註、固定一句（取消時不附）、`${PUBLIC_URL}/announcements`。
+
+job 頁的「取消」對排程關機的 job `400`「排程關機請到主機管理取消」（要一併取消公告與通知）；「重新執行」`400`（請重新設定）。
 
 ## 說明中心（新成員指南）
 
@@ -85,7 +131,8 @@ Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預�
 
 `GET /api/calendar.ics`（member：session cookie，或 `?token=`）→ `text/calendar`（RFC 5545），供行事曆 App 訂閱。
 - 內容：`ends_at`（或開始）在 180 天內之後的公告各一個 VEVENT（`UID:announcement-{id}@<PUBLIC_URL 的主機名>`，有 `hosts` 時標題加 `[維護]`、說明附影響主機，
-  `URL` 為 `/announcements?tab=calendar`）。排程關機已移除，不再有 `UID:shutdown-…` 事件（已訂閱的行事曆更新時會移除）。時間一律 UTC（`…Z`）。
+  `URL` 為 `/announcements?tab=calendar`）。排程關機就是一則公告（標題已寫「排程關機」）；已取消的加 `STATUS:CANCELLED`、`SEQUENCE:1`。
+  沒有另外的 `UID:shutdown-…` 事件（舊版有，已訂閱的行事曆更新時會移除）。時間一律 UTC（`…Z`）。
 - 格式：CRLF 換行、每行最多 75 octets（以 CRLF + 空白續行，不切斷 UTF-8 字元）；TEXT 跳脫 `\\`、`\;`、`\,`，換行為 `\n`，其他控制字元移除。
 - `token` = `<person id>.<HMAC-SHA256(SESSION_SECRET, "calendar:<id>") 前 32 碼>`（`subscribe_url` 已帶好）。行事曆 App 不帶 cookie，所以用 token；
   該人員須仍是 member（停用、到期即 `403`），token 錯誤 `403`。更換 `SESSION_SECRET` 會讓所有訂閱網址失效（正式環境必填；開發／測試未設定時每次重啟都會變）。
@@ -287,6 +334,7 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 事件（`events[].key`）：`expiry` 帳號即將到期（到期前 30／7／0 天，與網管頻道的到期提醒同一時機）；
 `maintenance` 我有受管帳號（`managed`、`desired=present`）的主機：發布維護公告時、維護開始前 24 小時。
 退回的通知不是選項（登記者還沒有這個頁面），一律寄到 SSO 的 email（有設定 SMTP 時）：登記或主機申請被退回時（event `request`，信中附網管填的原因與申請頁 `/apply` 的連結）。
+排程關機的通知也不是選項（event `shutdown`，見「排程關機」）。
 **指派主機不寄任何通知**（不論待指派或快速指派、指派當下或工作完成後；由助教自行告知，網頁上的文字一律是「助教指派後會通知你，也可以隨時回到我的帳號查看」）。
 帳號 job 失敗時只通知網管頻道（runner 的 `[失敗] 指派 xiaoming @gpu01（#12）：<原因>`），本人在 `/me` 看到「開通失敗」。
 
@@ -472,7 +520,8 @@ Prometheus 無法連線時不回 `502`：`metrics_ok=false`，需要即時資料
 無法連線／host key 未知／金鑰被拒 →「主機尚未 bootstrap 或無法連線」、sudo 密碼不符、Permission denied、VPN 中斷、狀態已變更），否則 `null`。
 `status`：`queued`、`awaiting`（預覽成功，等網管確認）、`confirmed`、`running`、`ok`、`failed`、`cancelled`、`check_failed`（**預檢失敗**：
 `--check` 本身的 rc 不是 0 或 2，例如無法連線 rc=4，沒有預覽可確認；UI 置頂紅字「預檢無法連線到 <host>，未產生預覽，請修正後重新排程」，網管頻道 `[預檢失敗]`）。
-`kind`：`collect`、`agents`、`users`；已移除的 `power`、`shutdown`、`bmc_check` 只會出現在舊紀錄（照常列出、可取消，但 runner 一律以「已停用的工作類型」標為失敗，不會執行）。
+`kind`：`collect`、`agents`、`users`、`shutdown`（排程關機，「排程關機 @gpu01、gpu02」；runner 只在有對應、未取消的排程關機公告時執行）；
+已移除的 `power`、`bmc_check` 與舊格式的 `shutdown`（參數有 `action`／`delay_min`）只會出現在舊紀錄（照常列出、可取消，但 runner 一律標為失敗，不會執行）。
 
 | 方法 | 路徑 | body → 回應 |
 |---|---|---|

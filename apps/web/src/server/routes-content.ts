@@ -2,14 +2,14 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  type DB, type Row, ValueErr, addDays, audit, config, coreDir, cut, daysBetween, isoOf, localDate, notify,
-  notifications as nt, now, parseDate, parseDatetime, parseIso,
+  Conflict, type DB, PromError, type Row, ValueErr, addDays, addMinutes, audit, cmp, config, coreDir, cut, daysBetween, enqueue,
+  inventory, isoOf, localDate, localIso, notify, notifications as nt, now, parseDate, parseDatetime, parseIso, userLoad,
 } from '@labdeck/core'
 import { type Ctx, admin, identity, isMember, member, memberOf, route } from './app.ts'
-import { HttpError, model, opt, optNotNull } from './http.ts'
-import { ANN_SQL, annJson, knownHosts } from './views.ts'
+import { HttpError, model, opt, optNotNull, pathInt, queryStr } from './http.ts'
+import { ANN_SQL, annJson, knownHosts, shutdownJson } from './views.ts'
 
-// Announcements (maintenance windows), the new-member guide, the maintenance calendar and its iCal feed.
+// Announcements (maintenance windows), scheduled shutdowns, the guide (說明中心), the maintenance calendar and its iCal feed.
 
 route('GET', '/api/admin/announcements', (ctx) => {
   admin(ctx)
@@ -20,9 +20,9 @@ route('POST', '/api/admin/announcements', async (ctx) => {
   const me = admin(ctx)
   const { con } = ctx
   const body0 = ctx.body()
-  // Scheduled shutdowns are gone (remote power control removed): never silently drop one an old client asked for.
+  // A scheduled shutdown is set from the hosts it concerns (/api/admin/shutdowns): never silently drop one asked for here.
   if (body0 && typeof body0 === 'object' && (body0 as Record<string, unknown>).shutdown != null) {
-    throw new ValueErr('已不支援排程關機；公告只做通知與標示維護主機')
+    throw new ValueErr('排程關機請到主機管理選取主機後設定')
   }
   const { data: b } = model<Record<string, any>>(body0, {
     title: 'str', body: 'str', starts_at: opt('str'), ends_at: opt('str'),
@@ -49,6 +49,130 @@ route('POST', '/api/admin/announcements', async (ctx) => {
   const where = affected.length ? `\n影響主機：${affected.join('、')}` : ''
   await notify(`[公告] ${title}\n${when}${where}\n${cut(body, 1500)}`)
   return annJson(con.get(`${ANN_SQL} WHERE a.id=?`, aid)!)
+})
+
+// --- scheduled shutdowns (api.md 排程關機): one announcement + one shutdown job each ------------------
+
+const SHUTDOWN_SQL = `SELECT x.*, (SELECT actor FROM audit WHERE action = 'shutdown_cancel' AND target = 'announcement/' || x.id
+                                   ORDER BY id DESC LIMIT 1) AS cancelled_by
+                      FROM (${ANN_SQL}) x WHERE x.sd_job IS NOT NULL`
+
+function getShutdown(con: DB, id: number | bigint): Row {
+  const s = con.get(`${SHUTDOWN_SQL} AND x.id=?`, id)
+  if (!s) throw new HttpError(404, '找不到排程關機')
+  return s
+}
+
+/** The chosen hosts, existing ones only, deduped, in inventory order. */
+function shutdownHosts(con: DB, names: string[]): string[] {
+  const unknown = names.filter((h) => !inventory(con).has(h))
+  if (unknown.length) throw new ValueErr(`主機不存在：${unknown.join('、')}`)
+  return knownHosts(con, names)
+}
+
+type Live = Map<string, { up: boolean | null; users: string[] }>
+
+/** host → {up, usernames with processes now} (the per-host users metrics; not system, root, the bot or RESERVED_USERS); null = Prometheus down. */
+async function liveUsers(hosts: string[]): Promise<Live | null> {
+  try {
+    const load = await userLoad(hosts.map((h) => [h, '']))
+    return new Map(load.map((h) => [h.host, {
+      up: h.up, users: h.users.map((u) => u.user).filter((u): u is string => !!u && u !== 'system' && !config.reserved.has(u)),
+    }]))
+  } catch (e) {
+    if (!(e instanceof PromError)) throw e
+    return null
+  }
+}
+
+const processUsers = (live: Live | null) => Object.fromEntries([...(live ?? [])].map(([h, v]) => [h, v.users]))
+
+/** Who is on these hosts (processes now, managed accounts) and whom the notification will reach. */
+route('GET', '/api/admin/shutdowns/preview', async (ctx) => {
+  admin(ctx)
+  const { con } = ctx
+  const hosts = shutdownHosts(con, queryStr(ctx.url, 'hosts').split(',').filter(Boolean))
+  const live = await liveUsers(hosts)
+  const people = nt.shutdownAffected(con, hosts, processUsers(live))
+  return {
+    metrics_ok: live !== null,
+    hosts: hosts.map((h) => {
+      const procs = new Set(live?.get(h)?.users ?? [])
+      const accounts = new Set(con.all("SELECT username FROM accounts WHERE host=? AND managed=1 AND desired='present'", h).map((r) => r.username))
+      const users = [...new Set([...procs, ...accounts])].sort(cmp).map((user) => {
+        const p = nt.personOfUser(con, h, user)
+        return { user, processes: procs.has(user), account: accounts.has(user), person: p ? { id: p.id, username: p.username, name: p.name } : null }
+      })
+      return { host: h, up: live?.get(h)?.up ?? null, users }
+    }),
+    recipients: {
+      people: people.length,
+      discord: config.discordWebhookUrl ? people.filter((p) => p.discord_id).length : 0,
+      email: nt.emailEnabled() ? people.filter((p) => nt.emailOf(p)).length : 0,
+    },
+  }
+})
+
+/** Pending first (soonest first), then those of the last 30 days (newest first). */
+route('GET', '/api/admin/shutdowns', (ctx) => {
+  admin(ctx)
+  const since = localIso(addMinutes(new Date(), -30 * 24 * 60))
+  const rows = ctx.con.all(`${SHUTDOWN_SQL} AND ((x.sd_status IN ('queued', 'running') AND x.shutdown_cancelled_at IS NULL) OR x.sd_at >= ?)
+                            ORDER BY x.sd_at, x.id`, since).map(shutdownJson)
+  const pending = (s: { status: string }) => s.status === 'scheduled' || s.status === 'running'
+  return [...rows.filter(pending), ...rows.filter((s) => !pending(s)).reverse()]
+})
+
+/**
+ * Schedule a shutdown of `hosts` at `at` ("now" or a local time, within 90 days): its announcement (a maintenance window
+ * without an end), its job, and the unified notification. A host already in another pending shutdown is a 409.
+ */
+route('POST', '/api/admin/shutdowns', async (ctx) => {
+  const me = admin(ctx)
+  const { con } = ctx
+  const { data: b } = model<{ hosts: string[]; at: string; note: string | null }>(ctx.body(), { hosts: 'str[]', at: 'str', note: opt('str') })
+  const hosts = shutdownHosts(con, b.hosts)
+  const at = b.at === 'now' ? now() : parseDatetime(b.at)
+  const t = parseIso(at).getTime()
+  if (t < Date.now() - 60_000) throw new ValueErr('關機時間已過，請重新選擇')
+  if (t > Date.now() + 90 * 86_400_000) throw new ValueErr('關機時間最多只能排在 90 天內')
+  const note = cut((b.note ?? '').replaceAll('\r\n', '\n').trim(), 2000)
+  const live = await liveUsers(hosts)
+  const aid = con.tx(() => {
+    const busy = con.all(`${ANN_SQL} WHERE j.status = 'queued' AND a.shutdown_cancelled_at IS NULL`)
+      .flatMap((a) => String(a.hosts).split(',')).filter((h) => hosts.includes(h))
+    if (busy.length) throw new Conflict(`已有尚未執行的排程關機：${[...new Set(busy)].join('、')}`)
+    const job = enqueue(con, me.username, 'shutdown', { target_hosts: hosts.join(',') }, at)
+    // reminded_at: no maintenance reminder 24 h before (the shutdown has its own notification)
+    const id = con.run(
+      `INSERT INTO announcements(title, body, starts_at, hosts, shutdown_job_id, reminded_at, created_by, created_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      cut(`排程關機：${hosts.join('、')}`, 200), nt.shutdownBody(note), at, hosts.join(','), job, now(), me.username, now(),
+    ).lastInsertRowid
+    audit(con, me.username, 'shutdown_schedule', `announcement/${id}`, { hosts, at, job, ...(note ? { note } : {}) })
+    nt.shutdownNotice(con, id, 'scheduled', processUsers(live))
+    return id
+  }, 'IMMEDIATE')
+  return shutdownJson(getShutdown(con, aid))
+})
+
+/** Only while its job is still queued; the announcement ends now (it leaves the current list). */
+route('POST', '/api/admin/shutdowns/{id}/cancel', async (ctx) => {
+  const me = admin(ctx)
+  const { con } = ctx
+  const id = pathInt(ctx.params.id)
+  const live = await liveUsers(String(getShutdown(con, id).hosts).split(','))
+  con.tx(() => {
+    const s = getShutdown(con, id) // again inside the write transaction
+    if (s.shutdown_cancelled_at) throw new Conflict('排程關機已取消')
+    if (!con.run("UPDATE jobs SET status='cancelled', finished_at=? WHERE id=? AND status='queued'", now(), s.sd_job).changes) {
+      throw new Conflict('已開始執行，無法取消')
+    }
+    con.run('UPDATE announcements SET shutdown_cancelled_at=?, ends_at=? WHERE id=?', now(), now(), s.id)
+    audit(con, me.username, 'shutdown_cancel', `announcement/${s.id}`, { job: s.sd_job })
+    nt.shutdownNotice(con, s.id, 'cancelled', processUsers(live))
+  }, 'IMMEDIATE')
+  return shutdownJson(getShutdown(con, id))
 })
 
 // --- new-member guide ------------------------------------------------------------------
@@ -220,7 +344,7 @@ export function icsFold(line: string): string {
 
 const icsTime = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
 
-/** Announcements (maintenance windows) from the last 180 days on. */
+/** Announcements (maintenance windows, scheduled shutdowns) from the last 180 days on; a cancelled shutdown is STATUS:CANCELLED. */
 route('GET', '/api/calendar.ics', (ctx) => {
   calendarMember(ctx)
   const domain = new URL(config.publicUrl).hostname || 'portal'
@@ -236,7 +360,8 @@ route('GET', '/api/calendar.ics', (ctx) => {
       const desc = a.body + (j.hosts.length ? `\n\n影響主機：${j.hosts.join('、')}` : '')
       lines.push('BEGIN:VEVENT', `UID:announcement-${a.id}@${domain}`, `DTSTAMP:${stamp}`, `DTSTART:${icsTime(start)}`,
         ...(end > start ? [`DTEND:${icsTime(end)}`] : []), `SUMMARY:${icsText((j.hosts.length ? '[維護] ' : '') + a.title)}`,
-        `DESCRIPTION:${icsText(desc)}`, `URL:${config.publicUrl}/announcements?tab=calendar`, 'END:VEVENT')
+        `DESCRIPTION:${icsText(desc)}`, `URL:${config.publicUrl}/announcements?tab=calendar`,
+        ...(j.shutdown?.status === 'cancelled' ? ['STATUS:CANCELLED', 'SEQUENCE:1'] : []), 'END:VEVENT')
     }
   }
   lines.push('END:VCALENDAR')

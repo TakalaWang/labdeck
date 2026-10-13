@@ -578,6 +578,10 @@ route('POST', '/api/admin/jobs/{jid}/{action}', (ctx) => {
     // the same job again from the current DB, every rule checked again (rerunJob); answers the new job
     return jobJson(getJob(con, con.tx(() => rerunJob(con, me.username, getJob(con, jid)), 'IMMEDIATE')), true)
   }
+  if (action === 'cancel' && j.kind === 'shutdown' && !('action' in JSON.parse(j.args_json))) {
+    // a scheduled shutdown: cancelled with its announcement and the notification (old-format rows cancel as before)
+    throw new ValueErr('排程關機請到主機管理取消')
+  }
   if (action === 'confirm' && j.kind === 'users' && j.status === 'awaiting' && usersJobStale(con, JSON.parse(j.args_json))) {
     con.tx(() => {
       // the preview no longer matches the DB: never apply it

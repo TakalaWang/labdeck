@@ -1,7 +1,7 @@
 // Jobs in human terms: a one-line description from a job's kind and args (job list, job page, Discord), and a
 // plain-language summary of common Ansible failures (job page, Discord). Display only: nothing here is trusted.
 
-const LEGACY: Record<string, string> = { power: '電源控制（已停用）', shutdown: '排程關機（已停用）', bmc_check: '檢查 IPMI（已停用）' }
+const LEGACY: Record<string, string> = { power: '電源控制（已停用）', bmc_check: '檢查 IPMI（已停用）' }
 
 const some = (xs: string[], unit: string, max = 3) => (xs.length > max ? `${xs.slice(0, max).join('、')} 等 ${xs.length} ${unit}` : xs.join('、'))
 
@@ -14,6 +14,7 @@ export function describeJob(kind: string, args: Record<string, unknown> | null |
   const at = hosts.length ? ` @${some(hosts, '台')}` : '（全部主機）'
   if (kind === 'collect') return `收集資料${at}`
   if (kind === 'agents') return `安裝監控${at}`
+  if (kind === 'shutdown') return `排程關機${at}`
   if (kind !== 'users') return LEGACY[kind] ?? kind
   if (typeof args?.only_user === 'string') return `指派 ${args.only_user}${at}`
   const accounts = args?.accounts && typeof args.accounts === 'object' ? (args.accounts as Record<string, Entry[]>) : {}

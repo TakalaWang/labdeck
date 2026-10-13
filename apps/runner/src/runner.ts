@@ -164,7 +164,7 @@ function creating(con: DB, args: { accounts: Record<string, { username: string; 
   return found
 }
 
-const SSH_KINDS = new Set(['collect', 'agents', 'users'])
+const SSH_KINDS = new Set(['collect', 'agents', 'users', 'shutdown'])
 
 /**
  * Prometheus has node targets and none is up → this box is off campus / VPN dropped. SSH from here would only pile
@@ -199,7 +199,7 @@ export async function runJob(con: DB, job: Row): Promise<void> {
   const args = JSON.parse(job.args_json)
   if (con.tx(() => con.run("UPDATE jobs SET status='running' WHERE id=? AND status=?", jobId, job.status).changes) !== 1) return // cancelled meanwhile
   if (!Object.hasOwn(PLAYBOOKS, kind)) {
-    // power / shutdown / bmc_check: removed, their old rows stay for the history but never run
+    // power / bmc_check: removed, their old rows stay for the history but never run
     return finish(con, jobId, 'failed', `[runner] 已停用的工作類型 ${kind}，未執行`)
   }
   try {
@@ -207,6 +207,10 @@ export async function runJob(con: DB, job: Row): Promise<void> {
   } catch (e) {
     if (!(e instanceof ValueErr)) throw e
     return finish(con, jobId, 'failed', `[runner] payload rejected: ${e.message}`)
+  }
+  // a shutdown runs only as the job of a scheduled shutdown (its announcement) that nobody cancelled
+  if (kind === 'shutdown' && !con.get('SELECT 1 FROM announcements WHERE shutdown_job_id=? AND shutdown_cancelled_at IS NULL', jobId)) {
+    return finish(con, jobId, 'failed', '[runner] 沒有對應的排程關機（或已取消），未執行')
   }
   if (SSH_KINDS.has(kind) && (await networkDown())) {
     return finish(con, jobId, 'failed', '[runner] 所有主機的監控都無回應（VPN／網路可能中斷），未執行以免連續 SSH 失敗被學校封鎖')

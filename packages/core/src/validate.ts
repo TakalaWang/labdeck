@@ -168,8 +168,8 @@ export function validateJob(kind: string, args: unknown, con: DB): void {
   if (kind === 'collect') {
     keys('collect_dir')
     if (args.collect_dir !== config.collectDir) throw new ValueErr('collect_dir 不符')
-  } else if (kind === 'agents') {
-    keys()
+  } else if (kind === 'agents' || kind === 'shutdown') {
+    keys() // shutdown: target_hosts only (rows of the removed old format, with action / delay_min, never validate)
   } else {
     // users; temp_password / reserved_users / keys_only are added by the runner only, never stored
     keys('accounts', ...('only_user' in args ? ['only_user'] : []))

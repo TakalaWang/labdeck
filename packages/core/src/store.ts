@@ -254,6 +254,8 @@ export function rerunJob(con: DB, actor: string, j: Row): number {
     const payload = usersPayload(rows, personKeys(con))
     if (!Object.keys(payload.accounts).length) throw new ValueErr('這些帳號已沒有需要套用的變更，請改用「同步」')
     id = enqueue(con, actor, 'users', payload, null, Boolean(j.auto_confirm))
+  } else if (j.kind === 'shutdown') {
+    throw new ValueErr('排程關機不能重新執行，請到主機管理重新設定')
   } else {
     throw new ValueErr('已停用的工作類型不能重新執行')
   }

@@ -224,7 +224,7 @@ test('no remote power control; old URLs redirect into the new sections', async (
   const plan = { title: 'e2e', body: 'e2e', starts_at: null, ends_at: null, shutdown: { hosts: ['gpu01'], at: new Date(Date.now() + 86_400_000).toISOString() } };
   const refused = await page.request.post('/api/admin/announcements', { headers, data: plan });
   expect(refused.status()).toBe(400);
-  expect((await refused.json()).error).toContain('已不支援排程關機');
+  expect((await refused.json()).error).toContain('排程關機請到主機管理選取主機後設定');
   await pageOk(page, '/admin/ops?tab=announcements');
   await expect(page.getByText(/排程關機/)).toHaveCount(0);
   expect(errors).toEqual([]);

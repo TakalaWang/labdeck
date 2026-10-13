@@ -38,7 +38,8 @@ afterEach(() => {
 const job = (con: DB, id: number) => row(con, 'SELECT * FROM jobs WHERE id=?', id)!
 
 test('runner argv', () => {
-  const kinds: [string, string][] = [['collect', 'collect.yaml'], ['agents', 'monitoring_agents.yaml'], ['users', 'users.yaml']]
+  const kinds: [string, string][] = [['collect', 'collect.yaml'], ['agents', 'monitoring_agents.yaml'], ['users', 'users.yaml'],
+    ['shutdown', 'shutdown.yaml']]
   expect(new Set(Object.keys(PLAYBOOKS))).toEqual(new Set(kinds.map(([k]) => k)))
   for (const [kind, playbook] of kinds) { // 約定 F (inventory: the file the runner writes from the hosts table)
     expect(argv(kind, '/data/jobs/7.yml')).toEqual([
@@ -380,26 +381,57 @@ gpu03                      : ok=10   changed=8    unreachable=0    failed=1    s
 
 // --- removed job kinds --------------------------------------------------------------------
 
-test('jobs of the removed kinds (power, shutdown, bmc_check) stay in the history but never run', async () => {
+test('jobs of the removed kinds (power, bmc_check) and old-format shutdowns stay in the history but never run', async () => {
   const con = fresh()
-  const old = con.tx(() => ['power', 'shutdown', 'bmc_check'].map((kind) => con.run(
+  const old = con.tx(() => ([['power', { target_hosts: 'gpu01' }], ['shutdown', { target_hosts: 'gpu01', action: 'poweroff', delay_min: 10 }],
+    ['bmc_check', { target_hosts: 'gpu01' }]] as const).map(([kind, args]) => con.run(
     "INSERT INTO jobs(kind, args_json, actor, run_at, created_at) VALUES (?, ?, 'boss', '2026-01-01T00:00:00', '2026-01-01T00:00:00')",
-    kind, JSON.stringify({ target_hosts: 'gpu01' })).lastInsertRowid))
+    kind, JSON.stringify(args)).lastInsertRowid))
   const calls: Call[] = []
   runnerIo.run = fakeAnsible(calls)
   for (const jid of old) await runJob(con, job(con, jid))
   expect(calls).toEqual([])
   expect(con.all('SELECT kind, status, output FROM jobs ORDER BY id').map(Object.values)).toEqual([
     ['power', 'failed', '[runner] 已停用的工作類型 power，未執行'],
-    ['shutdown', 'failed', '[runner] 已停用的工作類型 shutdown，未執行'],
+    ['shutdown', 'failed', "[runner] payload rejected: shutdown job 欄位不符：['action', 'delay_min', 'target_hosts']"],
     ['bmc_check', 'failed', '[runner] 已停用的工作類型 bmc_check，未執行']])
-  for (const kind of ['power', 'shutdown', 'bmc_check']) raises(() => argv(kind, 'x'))
+  for (const kind of ['power', 'bmc_check']) raises(() => argv(kind, 'x'))
   await finish(con, old[0], 'ok', 'late') // only a running job is ever finished
   expect(val(con, 'SELECT status FROM jobs WHERE id=?', old[0])).toBe('failed')
   login(person(con, 'boss', { role: 'admin' })) // still listed, read-only
   expect(ok(await get('/api/admin/jobs')).map((j: any) => [j.kind, j.status])).toEqual([
     ['bmc_check', 'failed'], ['shutdown', 'failed'], ['power', 'failed']])
   expect(ok(await get(`/api/admin/jobs/${old[0]}`)).args).toEqual({ target_hosts: 'gpu01' })
+})
+
+test('a shutdown job runs only for a scheduled shutdown nobody cancelled', async () => {
+  const con = fresh()
+  const boss = person(con, 'boss', { role: 'admin' })
+  // a shutdown job without its announcement (e.g. queued by hand) never runs
+  const bare = con.tx(() => enqueue(con, 'boss', 'shutdown', { target_hosts: 'gpu01' }))
+  const calls: Call[] = []
+  runnerIo.run = fakeAnsible(calls)
+  await runJob(con, job(con, bare))
+  expect(calls).toEqual([])
+  expect(Object.values(row(con, 'SELECT status, output FROM jobs WHERE id=?', bare)!))
+    .toEqual(['failed', '[runner] 沒有對應的排程關機（或已取消），未執行'])
+  login(boss)
+  const s = ok(await post('/api/admin/shutdowns', { hosts: ['gpu02', 'gpu01'], at: 'now' }))
+  // cancelled after the runner read the row: never runs
+  const cancelled = ok(await post('/api/admin/shutdowns', { hosts: ['gpu03'], at: 'now' }))
+  const stale = job(con, cancelled.job_id)
+  ok(await post(`/api/admin/shutdowns/${cancelled.id}/cancel`))
+  await runJob(con, stale)
+  expect(val(con, 'SELECT status FROM jobs WHERE id=?', cancelled.job_id)).toBe('cancelled')
+  con.tx(() => con.run("UPDATE jobs SET status='queued' WHERE id=?", cancelled.job_id)) // even if its job were queued again
+  await runJob(con, job(con, cancelled.job_id))
+  expect(val(con, 'SELECT output FROM jobs WHERE id=?', cancelled.job_id)).toBe('[runner] 沒有對應的排程關機（或已取消），未執行')
+  expect(calls).toEqual([])
+  await runJob(con, job(con, s.job_id))
+  expect(calls.map((c) => [c.argv[3], c.data])).toEqual([[`${config.ansibleDir}/playbooks/shutdown.yaml`, { target_hosts: 'gpu01,gpu02' }]])
+  expect(ok(await get('/api/admin/shutdowns')).find((x: any) => x.id === s.id).status).toBe('done')
+  err(await post(`/api/admin/jobs/${s.job_id}/rerun`), 409) // only failed jobs; a failed shutdown is a 400:
+  err(await post(`/api/admin/jobs/${bare}/rerun`), 400, '排程關機不能重新執行')
 })
 
 // --- admin assignments: scoped single-user jobs; deletions -------------------------------------

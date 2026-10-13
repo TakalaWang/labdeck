@@ -133,11 +133,12 @@ test('calendar and iCal feed', async () => {
   err(await post('/api/admin/announcements', { title: 'x', body: 'y', hosts: ['nope'] }), 400)
   const at = new Date(nowD.getTime() + 2 * 86_400_000)
   at.setHours(22, 0, 0, 0)
-  // scheduled shutdowns were removed: refused, never silently dropped; the old endpoint is gone
-  err(await post('/api/admin/announcements', { title: '停機', body: 'x', shutdown: { hosts: ['gpu01'], at: localIsoOf(at) } }), 400, '排程關機')
+  // scheduled shutdowns are set from the hosts (/api/admin/shutdowns): refused here, never silently dropped
+  err(await post('/api/admin/announcements', { title: '停機', body: 'x', shutdown: { hosts: ['gpu01'], at: localIsoOf(at) } }), 400,
+    '排程關機請到主機管理選取主機後設定')
   expect(val(con, 'SELECT COUNT(*) FROM announcements')).toBe(1)
   err(await post(`/api/admin/announcements/${maint.id}/cancel-shutdown`), 404)
-  // an announcement made while they existed reads as a plain one (its shutdown job only stays in the job history)
+  // an announcement of the old (removed) shutdown format reads as a plain one (its job only stays in the job history)
   const sd = con.tx(() => {
     const jid = con.run("INSERT INTO jobs(kind, args_json, actor, run_at, created_at) VALUES ('shutdown', ?, 'boss', ?, ?)",
       JSON.stringify({ target_hosts: 'gpu01', action: 'poweroff', delay_min: 10 }), localIsoOf(at), localIsoOf(nowD)).lastInsertRowid
@@ -155,7 +156,9 @@ test('calendar and iCal feed', async () => {
   expect(ids).toContain(sd.id)
   expect(ids).not.toContain(old.id)
   expect([cal.start, cal.end]).toEqual([first, last])
-  expect(Object.keys(cal.events.find((e: any) => e.id === sd.id)).sort()).toEqual(['body', 'created_by', 'ends_at', 'hosts', 'id', 'starts_at', 'title'])
+  const sdEvent = cal.events.find((e: any) => e.id === sd.id)
+  expect(Object.keys(sdEvent).sort()).toEqual(['body', 'created_by', 'ends_at', 'hosts', 'id', 'shutdown', 'starts_at', 'title'])
+  expect(sdEvent.shutdown).toBeNull()
   expect(cal.subscribe_url.startsWith(`https://portal.test/api/calendar.ics?token=${mem}.`)).toBe(true)
   const jan = ok(await get('/api/calendar?start=2020-01-01&end=2020-01-31'))
   expect(jan.events.map((e: any) => e.id)).toEqual([old.id])

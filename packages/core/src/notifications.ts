@@ -139,6 +139,68 @@ export function announcement(con: DB, aid: number, stage: 'created' | 'reminder'
   fanOut(con, people, 'maintenance', `announcement:${aid}:${stage}`, `[${config.siteName}] ${label}：${a.title}`, body)
 }
 
+// --- scheduled shutdowns (api.md 排程關機): not opt-in, like the rejection email -------------------
+
+/** The standard line closing a scheduled shutdown announcement's body (after the admin's note, if any). */
+export const SHUTDOWN_LINE = '到時系統會自動關機，請在這之前儲存工作、結束程式；關機後要由管理員到現場開機。'
+
+export const shutdownBody = (note: string) => (note ? `${note}\n\n${SHUTDOWN_LINE}` : SHUTDOWN_LINE)
+export const shutdownNote = (body: string) =>
+  body === SHUTDOWN_LINE ? '' : body.endsWith(`\n\n${SHUTDOWN_LINE}`) ? body.slice(0, -SHUTDOWN_LINE.length - 2) : body
+
+/** The person behind a username seen on a host: that account's person, else the person of that name. */
+export function personOfUser(con: DB, host: string, user: string): Row | undefined {
+  return con.get(`SELECT p.* FROM accounts a JOIN people p ON p.id = a.person_id WHERE a.host=? AND a.username=?
+                  UNION ALL SELECT * FROM people WHERE username=? LIMIT 1`, host, user, user)
+}
+
+/**
+ * Active people a shutdown of `hosts` concerns: managed accounts to stay open there, and whoever has processes there
+ * now (`processUsers`: host → usernames, from the per-host users metrics).
+ */
+export function shutdownAffected(con: DB, hosts: string[], processUsers: Record<string, string[]>): Row[] {
+  const marks = hosts.map(() => '?').join(',')
+  const ids = new Set<number>(con.all(`SELECT person_id FROM accounts WHERE managed = 1 AND desired = 'present'
+                                       AND person_id IS NOT NULL AND host IN (${marks})`, ...hosts).map((r) => r.person_id))
+  for (const h of hosts) {
+    for (const u of processUsers[h] ?? []) {
+      const p = personOfUser(con, h, u)
+      if (p) ids.add(p.id)
+    }
+  }
+  return con.all(`SELECT * FROM people WHERE status = 'active' AND id IN (${[...ids].map(() => '?').join(',')}) ORDER BY username`, ...ids)
+}
+
+/**
+ * A scheduled shutdown set (scheduled) or cancelled: ONE post in the lab channel mentioning every affected person who
+ * linked Discord (person_id NULL, to_addr `channel:<id>,<id>…`), and an email to each of them with an address.
+ */
+export function shutdownNotice(con: DB, aid: number, stage: 'scheduled' | 'cancelled', processUsers: Record<string, string[]>): void {
+  const a = con.get('SELECT * FROM announcements WHERE id=?', aid)!
+  const hosts = String(a.hosts).split(',')
+  const people = shutdownAffected(con, hosts, processUsers)
+  const at = fmtShort(a.starts_at)
+  const subject = `[${config.siteName}] ${stage === 'cancelled' ? '取消排程關機' : '排程關機'}：${hosts.join('、')} 於 ${at}`
+  const note = shutdownNote(a.body)
+  const body = [
+    `主機：${hosts.join('、')}`,
+    stage === 'cancelled' ? `原定關機時間：${at}（已取消，不會關機）` : `關機時間：${at}`,
+    ...(note ? [cut(note, 800)] : []),
+    ...(stage === 'cancelled' ? [] : [SHUTDOWN_LINE]),
+    `${config.publicUrl}/announcements`,
+  ].join('\n')
+  if (config.discordWebhookUrl) {
+    const ids = people.map((p) => p.discord_id).filter(Boolean)
+    queue(con, 'discord', 'shutdown', `shutdown:${aid}:${stage}`, subject, body, null, `channel:${ids.join(',')}`)
+  }
+  if (emailEnabled()) {
+    for (const p of people) {
+      const addr = emailOf(p)
+      if (addr) queue(con, 'email', 'shutdown', `shutdown:${aid}:${stage}:${p.id}`, subject, body, p.id, addr)
+    }
+  }
+}
+
 /** Current address for an outbox row; null = no longer linked/verified, opted out, or the person is gone. */
 export function recipient(con: DB, r: Row): string | null {
   if (r.to_addr) return r.to_addr

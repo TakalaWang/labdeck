@@ -26,5 +26,8 @@ RUN printf '%s\n' '[Unit]' 'After=network.target' 'Before=ssh.service' '[Service
       "ExecStart=/bin/sh -c 'ufw allow 22/tcp && ufw --force enable'" '[Install]' 'WantedBy=multi-user.target' \
       > /etc/systemd/system/e2e-firewall.service \
  && systemctl enable e2e-firewall
+# 排程關機（shutdown.yaml 經 PATH 呼叫 shutdown）不真的關機：只記到 /var/log/labdeck-shutdown.log（e2e 07 檢查）
+RUN printf '%s\n' '#!/bin/sh' 'echo "$(date -Is) shutdown $*" >> /var/log/labdeck-shutdown.log' > /usr/local/sbin/shutdown \
+ && chmod 755 /usr/local/sbin/shutdown
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

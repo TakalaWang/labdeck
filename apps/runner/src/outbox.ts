@@ -50,6 +50,18 @@ async function sendDiscord(discordId: string, subject: string, body: string): Pr
   if (!r.ok) throw new HTTPStatusError(r.status)
 }
 
+/** A post in the lab channel (a scheduled shutdown) mentioning these users only (none: a plain post). */
+async function sendChannel(discordIds: string[], subject: string, body: string): Promise<void> {
+  const mentions = discordIds.map((id) => `<@${id}> `).join('')
+  const r = await io.fetch(config.discordWebhookUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'labdeck' },
+    body: JSON.stringify({ content: cut(`${mentions}**${subject}**\n${body}`, 1900), allowed_mentions: { parse: [], users: discordIds } }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!r.ok) throw new HTTPStatusError(r.status)
+}
+
 async function sendEmail(to: string, subject: string, body: string): Promise<void> {
   const transport = outboxIo.createTransport(smtpOptions())
   try {
@@ -80,11 +92,14 @@ export async function sendDue(con: DB, limit = 20): Promise<void> {
     const attempts = (r.attempts as number) + 1
     let nextAt = r.next_at as string
     const to = nt.recipient(con, r)
+    // the lab-channel post of a scheduled shutdown needs only the webhook (no Discord login)
+    const post = r.channel === 'discord' && to?.startsWith('channel:')
     try {
-      if (!to || !nt.enabled(r.channel)) {
+      if (!to || !(post ? Boolean(config.discordWebhookUrl) : nt.enabled(r.channel))) {
         status = 'skipped'
         error = 'not linked, not verified or opted out'
-      } else if (r.channel === 'discord') await sendDiscord(to, r.subject, r.body)
+      } else if (post) await sendChannel(to.slice('channel:'.length).split(',').filter(Boolean), r.subject, r.body)
+      else if (r.channel === 'discord') await sendDiscord(to, r.subject, r.body)
       else await sendEmail(to, r.subject, r.body)
     } catch (e) {
       error = errorLabel(e)

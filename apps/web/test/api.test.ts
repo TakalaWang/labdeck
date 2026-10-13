@@ -113,6 +113,11 @@ test('permission matrix', async () => {
     ['POST', '/api/admin/hosts/gpu01/accounts/x/delete', { remove_home: false }, [401, 403, 403, 403, 400]],
     ['PUT', '/api/admin/hosts/gpu01', { address: '192.0.2.11', group: 'gpu' }, [401, 403, 403, 403, 200]],
     ['DELETE', '/api/admin/hosts/gpu01', { confirm: 'nope' }, [401, 403, 403, 403, 400]],
+    ['GET', '/api/admin/shutdowns', undefined, [401, 403, 403, 403, 200]],
+    ['GET', '/api/admin/shutdowns/preview?hosts=gpu01', undefined, [401, 403, 403, 403, 200]],
+    ['POST', '/api/admin/shutdowns', { hosts: [], at: 'now' }, [401, 403, 403, 403, 400]],
+    ['POST', '/api/admin/shutdowns/999/cancel', undefined, [401, 403, 403, 403, 404]],
+    ['POST', '/api/admin/hosts/nope/start-monitoring', undefined, [401, 403, 403, 403, 404]],
   ]
   for (const [method, url, body, want] of cases) {
     for (const [i, s] of Object.values(who).entries()) {
@@ -284,7 +289,7 @@ const JOB_KEYS = ['id', 'kind', 'target_hosts', 'status', 'actor', 'created_at',
   'scoped']
 export const REQUEST_KEYS = ['id', 'kind', 'person_id', 'sso_id', 'email', 'name', 'username', 'purpose', 'gpus', 'min_vram_gb', 'until',
   'hosts', 'status', 'created_at', 'updated_at', 'decided_by', 'decided_at', 'job_id', 'jobs', 'reject_reason']
-const ANN_KEYS = ['id', 'title', 'body', 'starts_at', 'ends_at', 'created_by', 'hosts']
+const ANN_KEYS = ['id', 'title', 'body', 'starts_at', 'ends_at', 'created_by', 'hosts', 'shutdown']
 const keys = (o: object) => Object.keys(o).sort()
 const sorted = (xs: string[]) => [...xs].sort()
 
@@ -394,10 +399,10 @@ test('every endpoint and the main flows', async () => {
   err(await post('/api/admin/jobs/1/explode'), 404)
   err(await get('/api/admin/jobs/999'), 404)
 
-  // announcements (times accepted with or without an offset); scheduled shutdowns are refused
+  // announcements (times accepted with or without an offset); scheduled shutdowns are set elsewhere (/api/admin/shutdowns)
   const plan = { title: '停機', body: '維護', ends_at: '2099-01-01T00:00:00Z', hosts: ['gpu02'] }
   const soon = localIsoOf(new Date(Date.now() + 2 * 86_400_000)).slice(0, 16)
-  err(await post('/api/admin/announcements', { ...plan, shutdown: { hosts: ['gpu02'], at: soon } }), 400, '已不支援排程關機')
+  err(await post('/api/admin/announcements', { ...plan, shutdown: { hosts: ['gpu02'], at: soon } }), 400, '排程關機請到主機管理')
   const ann = ok(await post('/api/admin/announcements', { ...plan, ack_manual_poweron: true })) // a removed field is ignored
   expect(keys(ann)).toEqual(sorted(ANN_KEYS))
   expect(ann.ends_at).toBe('2099-01-01T08:00:00+08:00')

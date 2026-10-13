@@ -30,7 +30,7 @@ packages/core/                 共用 TypeScript：設定、SQLite（schema.sql�
 apps/web/                      Next.js（App Router）：網頁 + JSON API（src/server）；Dockerfile → `labdeck-web`（standalone）
 apps/runner/                   runner（TypeScript）；Dockerfile → `labdeck-runner`（Node 24 + Ansible + playbook + labdeck-agent），runner 與 cli 共用
 ansible/ansible.cfg  ansible/vault.yml.example
-ansible/playbooks/{bootstrap_bot,monitoring_agents,collect,users}.yaml
+ansible/playbooks/{bootstrap_bot,monitoring_agents,collect,users,shutdown}.yaml
 crates/agent/                  labdeck-agent（Rust）：主機端收集程式（textfile metrics、collect JSON）與其測試
 deploy/Caddyfile  deploy/caddy.Dockerfile（`labdeck-caddy`）  deploy/caddy-tls/{local,cloudflare,public}
 deploy/prometheus/{prometheus.yml,rules.yml,rules_test.yml}  deploy/alertmanager/alertmanager.yml
@@ -104,8 +104,8 @@ playbook 從這裡複製到主機（可用 `-e labdeck_agent_src=<路徑>` 改�
 `hosts(name PK, address, group_name, bmc_address NULL, bmc_status NULL, bmc_power NULL, bmc_checked_at NULL, bmc_note NULL,
        console NULL, boot_risk INTEGER DEFAULT 0, ssh_no_retry INTEGER DEFAULT 0, monitored INTEGER DEFAULT 0, no_shutdown INTEGER DEFAULT 0,
        room, rack, psu, notes, facts_json, facts_at, created_at)`
-- **遠端電源控制（IPMI）與排程關機已移除**：`bmc_address`、`bmc_status`、`bmc_power`、`bmc_checked_at`、`bmc_note`、`console`、`boot_risk`、
-  `no_shutdown` 欄位留在表裡（就地遷移不刪欄位），web、runner 都不再讀寫；新增的主機這些欄位為 NULL／0。
+- **遠端電源控制（IPMI）已移除**：`bmc_address`、`bmc_status`、`bmc_power`、`bmc_checked_at`、`bmc_note`、`console`、`boot_risk`、
+  `no_shutdown` 欄位留在表裡（就地遷移不刪欄位），web、runner 都不再讀寫；新增的主機這些欄位為 NULL／0。排程關機（api.md）不看 `no_shutdown`：網管選了哪些主機就關哪些。
 - `name`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`；`address`：IPv4、IPv6 或 DNS 名稱（嚴格驗證，不可含空白或逗號）。
 - `group_name`：`^[A-Za-z][A-Za-z0-9_]{0,31}$`，不可為 `all`、`ungrouped`、`no_shutdown`。
 - `monitored`：是否列入 Prometheus 抓取目標。
@@ -212,15 +212,19 @@ job 檔 0600、跑完即刪；內容是 JSON 前面加一個 YAML tag：`!unsafe
 | `collect` | collect.yaml | `{collect_dir: "/data/collect", target_hosts: "all"\|"a,b", data_mount_glob†}` |
 | `agents` | monitoring_agents.yaml | `{target_hosts, data_mount_glob†, node_exporter_port†}`；成功後把這些主機設 `monitored=1` |
 | `users` | users.yaml | `{target_hosts, accounts: {host: [entry…]}, only_user?, temp_password?, reserved_users†, keys_only†}`，先 `--check --diff` 由網管確認；只含金鑰變更者自動確認（`keys_only: true`）；網管指派主機時每台一個自動確認的單帳號 job（`only_user`） |
+| `shutdown` | shutdown.yaml | `{target_hosts}`（排程關機，`run_at` = 關機時間）；runner 只在有 `announcements.shutdown_job_id` = 此 job 且 `shutdown_cancelled_at` 為 NULL 時執行，否則標為失敗；不能重新執行 |
+
+shutdown.yaml：`serial: 1`、become；assert `target_hosts` 非空，`wall` 一句繁中警告，再以 `sleep 2 && shutdown -h now`（`async: 30, poll: 0`，連線中斷不算失敗）關機。
+`shutdown` 經 PATH（sudo 的 `secure_path`）解析、不寫絕對路徑：e2e／開發環境的假主機 gpu01 以 `/usr/local/sbin/shutdown` 取代它，只記一行到 `/var/log/labdeck-shutdown.log`、不真的關機。
 
 預覽（`--check --diff`）的 rc 為 0 或 2（某台主機的 task 失敗，仍有輸出可讀）才進入 `awaiting`；其他 rc（4 無法連線、1／3／5 等錯誤）
 沒有產生預覽，job 標為 `check_failed`（預檢失敗，`finished_at` 設定、不能確認），網管頻道 `[預檢失敗] <描述>（#id）：<原因>`。
 失敗的 job（`failed`、`check_failed`）可由網管「重新執行」（api.md `/rerun`）：依目前 DB 重建、重新檢查後排入新的 job，舊 job 不變。
 網管頻道的 job 通知以 `describeJob`（packages/core/src/jobs.ts）的白話描述命名，失敗附 `failureSummary` 的原因。
 
-已移除的 kind `power`（ipmi_power.yaml）、`shutdown`（shutdown.yaml）、`bmc_check`（ipmi_status.yaml）：`jobs.kind` 的 CHECK 仍允許，
-舊紀錄照常顯示在工作紀錄；`validateJob` 拒絕排入，runner 遇到（例如舊的排程關機到期）直接標為失敗「已停用的工作類型」，不執行任何 playbook。
-runner image 不再安裝 pyghmi。
+已移除的 kind `power`（ipmi_power.yaml）、`bmc_check`（ipmi_status.yaml）：`jobs.kind` 的 CHECK 仍允許，
+舊紀錄照常顯示在工作紀錄；`validateJob` 拒絕排入，runner 遇到直接標為失敗「已停用的工作類型」，不執行任何 playbook。
+舊格式的 `shutdown` job（參數有 `action`／`delay_min`）不合 `validateJob`，runner 一樣標為失敗、不執行。runner image 不再安裝 pyghmi。
 
 帳號與身分（schema.sql）：`accounts.primary_user`（受管帳號：這台主機的主要使用者，只做顯示）；`accounts.desired` 另有 `absent`
 （網管要求刪除，`remove_home` 是否連家目錄；沒有人認領的舊帳號被刪除時成為 `person_id` 為 NULL 的受管列）。
@@ -236,7 +240,9 @@ runner image 不再安裝 pyghmi。
 
 個人通知（api.md「個人通知」）：`people.discord_id`、`discord_name`、`notify_email`、`notify_prefs`，待驗證的地址在 `email_verifications`，
 待送的通知在 `outbox`。web 與排程只寫 `outbox`；runner 另一個非同步迴圈（自己的 DB 連線）每 5 秒送出，長 job 不會延誤通知，SMTP 卡住也不影響 job。
-維護公告（有 `hosts`）的 24 小時前提醒以 `announcements.reminded_at` 記錄已處理。
+維護公告（有 `hosts`）的 24 小時前提醒以 `announcements.reminded_at` 記錄已處理（排程關機的公告建立時即設定：不提醒，改發排程關機的統一通知）。
+排程關機（api.md）：`announcements.shutdown_job_id` 指向它的 `shutdown` job，`shutdown_cancelled_at` = 取消時間（`shutdown_cancel_job_id` 不再使用）；
+誰取消的記在稽核 `shutdown_cancel`。
 
 排程（runner，每日一次、可重入）：03:00 `collect`（監控中的主機）、04:00 後備份 DB
 （`/data/backup/portal-YYYYMMDD.db`，0600，`people.temp_password` 清成 NULL）。

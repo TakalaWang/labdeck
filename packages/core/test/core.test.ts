@@ -65,6 +65,7 @@ test('validate_job', () => {
   validateJob('users', okUsers, con)
   validateJob('collect', { collect_dir: config.collectDir, target_hosts: 'all' }, con)
   validateJob('agents', { target_hosts: 'gpu01,gpu03' }, con)
+  validateJob('shutdown', { target_hosts: 'gpu01,gpu02' }, con)
   const bad: [string, Record<string, unknown>][] = [
     ['nope', { target_hosts: 'gpu01' }],
     ['collect', { collect_dir: '/etc', target_hosts: 'all' }],
@@ -80,7 +81,11 @@ test('validate_job', () => {
     // remote power control was removed: its kinds never validate, whatever the payload
     ['bmc_check', { target_hosts: 'gpu01' }],
     ['power', { target_hosts: 'gpu01', power_state: 'on' }],
+    // scheduled shutdown: target_hosts only; rows of the removed old format never validate
     ['shutdown', { target_hosts: 'gpu01', action: 'poweroff', delay_min: 10 }],
+    ['shutdown', { target_hosts: 'gpu01', action: 'cancel' }],
+    ['shutdown', { target_hosts: 'all' }],
+    ['shutdown', { target_hosts: 'gpu99' }],
     ['agents', { target_hosts: 'gpu01,gpu01' }],
     ['agents', { target_hosts: 'gpu01;reboot' }],
     ['users', { ...okUsers, temp_password: 'leak' }],
@@ -576,7 +581,7 @@ describe('python compatibility helpers', () => {
     expect(pyFixed(-0.04, 1)).toBe('0.0')
   })
   test('playbooks and hosts fixture', () => {
-    expect(Object.keys(PLAYBOOKS).sort()).toEqual(['agents', 'collect', 'users'])
+    expect(Object.keys(PLAYBOOKS).sort()).toEqual(['agents', 'collect', 'shutdown', 'users'])
     expect(HOSTS.length).toBe(3)
   })
 })
@@ -605,6 +610,7 @@ test('jobs in human terms: descriptions and failure summaries', () => {
   expect(describeJob('collect', { target_hosts: 'all', collect_dir: '/data/collect' })).toBe('收集資料（全部主機）')
   expect(describeJob('agents', { target_hosts: 'a,b,c,d' })).toBe('安裝監控 @a、b、c 等 4 台')
   expect(describeJob('power', { target_hosts: 'gpu01' })).toBe('電源控制（已停用）')
+  expect(describeJob('shutdown', { target_hosts: 'gpu01,gpu02' })).toBe('排程關機 @gpu01、gpu02')
 
   const unreachable = 'fatal: [gpu02]: UNREACHABLE! => {"msg": "Failed to connect to the host via ssh: ssh: connect to host 192.0.2.12 port 22: Connection timed out", "unreachable": true}'
   expect(failureHint(`ok: [gpu01]\n${unreachable}\n`)).toEqual({ kind: 'unreachable', hosts: ['gpu02'], text: '主機尚未 bootstrap 或無法連線' })

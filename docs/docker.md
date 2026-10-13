@@ -59,7 +59,7 @@ repo 根目錄的小腳本（POSIX sh，只呼叫 docker），每個子指令都
 | `runner` | runner image，`apps/runner/src`、`packages/core/src` 與 `ansible/` 從工作目錄掛入，`node --watch` 改了就重啟 |
 | `deps`、`seed`、`secrets` | 啟動時跑一次：`package-lock.json` 有變動才 `npm ci`；建 DB 與管理員；在 volume 內產生測試用 secrets |
 | `mock-oauth` | 假 OAuth／Discord／SMTP（`e2e/mock_oauth.py`），收到的通知在 http://localhost:9999/_sink |
-| `gpu01` | 假的受管主機（Ubuntu 20.04 + systemd + sshd，管理帳號 `admin`／`adminpw`） |
+| `gpu01` | 假的受管主機（Ubuntu 20.04 + systemd + sshd，管理帳號 `admin`／`adminpw`）；`shutdown` 是假的（`/usr/local/sbin/shutdown`），排程關機只在 `/var/log/labdeck-shutdown.log` 記一行、不會真的關機 |
 | `prometheus`、`alertmanager` | 同正式環境的設定（`deploy/`） |
 
 沒有 Caddy 與 TLS，web 直接開在 http://localhost:8080 。不讀 `.env`、不用 `secrets/`：同一份 checkout 是正式部署也不會互相影響。
