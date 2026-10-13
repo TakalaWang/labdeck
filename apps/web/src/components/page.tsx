@@ -33,9 +33,9 @@ export function PageHeader({
       <div className="mt-4 mb-4 flex flex-col gap-3">
         <h2 className="sr-only">{title}</h2>
         {(info || actions) && (
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            {info ? <InfoTip label="說明">{info}</InfoTip> : <span />}
-            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {info && <InfoTip label={`${typeof title === 'string' ? title : ''}說明`}>{info}</InfoTip>}
+            {actions}
           </div>
         )}
         {children}
