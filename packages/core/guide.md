@@ -70,21 +70,70 @@
 4. 長時間的工作請在 `tmux` 或 `screen` 裡執行，斷線也不會中止。
 5. 用完請結束程式，不要讓 process 佔著顯示卡記憶體卻沒有在算。
 
-## 6. 磁碟與資料存放規範
+## 6. 資料放哪裡
 
-- **家目錄**（`/home/<帳號>`）空間有限，放程式碼、設定檔與小檔案。
-- **資料集、checkpoint、實驗輸出**請放在主機的資料碟（實際路徑依各主機掛載點與實驗室規定），不要塞滿家目錄或 `/tmp`。
-- 定期清掉不需要的 checkpoint 與暫存檔。各人用量可在「[使用量 → 磁碟](/usage?tab=disk)」查看（每晚或每週掃描一次）。
+主機的系統碟（`/`，包含 `/home` 與 `/tmp`）通常不大，而且是所有人共用的；一旦寫滿，同一台主機上所有人的工作都可能失敗，甚至連登入都有問題。
+
+- **資料集、模型權重、checkpoint、實驗輸出**：一律放在資料碟 {{data_dirs}}。請在資料碟上建一個以自己帳號命名的目錄，例如 `{{data_dirs}}/<帳號>`，自己的東西都放在裡面。用 `df -h` 可以看到這台主機實際有哪些資料碟與剩餘空間。
+- **家目錄**（`/home/<帳號>`）：只放程式碼、設定檔與小檔案。不要把大檔案放在家目錄、`/tmp` 或 `/` 底下的其他地方。
+- 套件與模型的快取（pip、Hugging Face 等）預設在家目錄的 `~/.cache`，下載大模型前先把它指到資料碟，例如：
+
+  ```bash
+  export HF_HOME={{data_dirs}}/<帳號>/.cache/huggingface
+  ```
+
+- 定期清掉不需要的 checkpoint 與暫存檔。各人用量可在「[使用量 → 磁碟](/usage?tab=disk)」查看（每晚或每週掃描一次）；在主機上也可以直接查：
+
+  ```bash
+  df -h                        # 每個磁碟的大小與剩餘空間
+  du -sh ~                     # 家目錄用了多少
+  du -sh {{data_dirs}}/<帳號>  # 資料碟上自己的目錄用了多少
+  ```
+
 - 主機**不保證備份**。論文、程式碼等重要資料請自行備份到其他地方（例如 git 遠端、雲端硬碟）。
-- 磁碟寫滿時，同一台主機上所有人的工作都可能失敗。
 
-## 7. 帳號到期
+## 7. 用 Docker 跑實驗
+
+主機是大家共用的。為了讓主機環境保持乾淨、每個人的實驗互不干擾，**請在 Docker 容器裡跑實驗**：
+
+- **不要在主機上安裝套件**，也不要用 `sudo` 安裝或升級任何東西（`sudo apt`、`sudo pip` 等）。主機的系統環境一改，別人的程式可能就跑不起來。
+- 需要的套件裝在容器裡（寫進自己的 `Dockerfile`）。不同專案要不同版本的 CUDA、PyTorch 時，換一個 image 就好，不必動到主機。
+
+1. 先在「[使用量 → GPU 即時](/usage?tab=gpu)」與 `nvidia-smi` 確認哪幾張卡是空的，**只指定那幾張卡**，不要用 `--gpus all`：
+
+   ```bash
+   docker run --rm -it --gpus '"device=0"' --shm-size=8g \
+     -v {{data_dirs}}/<帳號>:/data -v $HOME:/workspace -w /workspace \
+     <image> bash
+   ```
+
+   - `--gpus '"device=0,1"'`：使用第 0、1 張卡（編號同 `nvidia-smi`）。
+   - `-v`：把資料碟上自己的目錄掛到容器的 `/data`、家目錄掛到 `/workspace`。路徑請換成主機上實際的資料碟（見上一節）。容器裡寫在其他地方的檔案，容器刪除後就不見了。
+   - `--shm-size`：PyTorch 的 DataLoader 開多個 worker（`num_workers > 0`）時需要較大的共享記憶體；預設只有 64 MB，常會出現 `Bus error` 或 worker 異常結束。
+   - 長時間的工作一樣在 `tmux` 裡執行；或改用 `-d` 在背景執行，並取個看得出是誰的名字，例如 `--name <帳號>-exp1`。
+
+2. 容器裡預設是 root，寫進掛載目錄的檔案會屬於 root，之後在主機上可能刪不掉。加上 `--user "$(id -u):$(id -g)"` 讓檔案屬於自己（需要以 root 安裝套件的話，先寫進 `Dockerfile` 建好自己的 image）。
+3. 用完記得清理。Docker 的容器與 image 也會佔用主機的磁碟：
+
+   ```bash
+   docker system df            # Docker 佔用多少空間
+   docker ps -a                # 列出容器（包含已停止的）
+   docker rm <容器名稱>         # 刪除自己已停止的容器
+   docker image ls             # 列出 image
+   docker rmi <image>          # 刪除自己不再需要的 image
+   docker image prune          # 刪除沒有標籤（<none>）的 image
+   ```
+
+   Docker 是整台主機共用的，`docker ps -a`、`docker image ls` 也會列出別人的容器與 image，只刪自己的。不要使用 `docker system prune` 或 `docker image prune -a`，它們會連別人的一起刪掉。
+4. 執行 `docker` 出現 `permission denied`（無法連到 `docker.sock`）時，代表你的帳號還不能使用 Docker，請聯絡助教，**不要**改用 `sudo docker`。
+
+## 8. 帳號到期
 
 - 帳號到期日顯示在「[我的帳號](/me)」，到期日當天結束前都能使用。
 - 到期後主機上的帳號會被鎖定，無法登入；檔案不會立即刪除，但請在到期前搬走需要的資料。
 - 需要延長請在到期前聯絡網管。
 
-## 8. 求助
+## 9. 求助
 
 1. 先看「[公告與維護](/announcements)」與其中的「[維護日曆](/announcements?tab=calendar)」，確認不是維護時段。
 2. 聯絡網管時請附上：
