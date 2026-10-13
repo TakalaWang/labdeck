@@ -31,8 +31,8 @@ export function movedTo(pathname: string, search: URLSearchParams): string | nul
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
   const q = new URLSearchParams(search)
   const at = (to: string, tab: string | null) => {
-    q.delete('tab')
     if (tab) q.set('tab', tab)
+    else q.delete('tab')
     const qs = q.toString()
     return qs ? `${to}?${qs}` : to
   }

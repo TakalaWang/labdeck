@@ -266,8 +266,8 @@ function Shutdowns() {
             >
               <Power className={cn('size-4 shrink-0', pending ? 'text-destructive' : 'text-muted-foreground')} aria-hidden="true" />
               <span className={cn('num font-medium', s.status === 'cancelled' && 'line-through')}>{fmtDateTime(s.at)}</span>
-              <span className="min-w-0 flex-1 truncate">{s.hosts.join('、')}</span>
-              <span className="text-xs text-muted-foreground">
+              <span className="order-last w-full min-w-0 truncate sm:order-none sm:w-auto sm:flex-1">{s.hosts.join('、')}</span>
+              <span className="ml-auto text-xs text-muted-foreground sm:ml-0">
                 {STATUS_LABEL[s.status]} · {s.created_by}
               </span>
               <Link to={`/admin/jobs/${s.job_id}`} className="text-xs text-primary hover:underline">
@@ -385,10 +385,10 @@ export default function AdminHosts() {
                             <TableHead className="w-10">
                               <span className="sr-only">選取</span>
                             </TableHead>
-                            <TableHead className="w-36 sm:w-44">主機</TableHead>
+                            <TableHead className="sm:w-44">主機</TableHead>
                             <TableHead className="hidden w-36 md:table-cell">位址</TableHead>
                             <TableHead className="w-16">健康</TableHead>
-                            <TableHead className="w-28">監控</TableHead>
+                            <TableHead className="w-24 sm:w-28">監控</TableHead>
                             <TableHead className="hidden w-28 lg:table-cell">資料時間</TableHead>
                             <TableHead className="hidden sm:table-cell">GPU</TableHead>
                             <TableHead className="w-12">
@@ -409,7 +409,7 @@ export default function AdminHosts() {
                                     data-testid={`select-${h.name}`}
                                   />
                                 </TableCell>
-                                <TableCell className="w-36 sm:w-44">
+                                <TableCell className="truncate sm:w-44">
                                   <span className="flex min-w-0 items-center gap-2">
                                     <StatusDot state={dotState(h)} />
                                     <Link to={`/hosts/${encodeURIComponent(h.name)}`} className="font-medium hover:underline">
@@ -421,7 +421,7 @@ export default function AdminHosts() {
                                 <TableCell className="w-14">
                                   {checks ? <HealthIndicator host={h.name} checks={checks} /> : <span className="text-xs text-muted-foreground">—</span>}
                                 </TableCell>
-                                <TableCell className="w-28">
+                                <TableCell>
                                   <MonitoringCell h={h} checks={checks} />
                                 </TableCell>
                                 <TableCell className="hidden w-28 text-xs text-muted-foreground lg:table-cell" title={fmtDateTime(h.facts_at)}>
