@@ -121,7 +121,7 @@ route('PUT', '/api/admin/guide', (ctx) => {
   const me = admin(ctx)
   const { data } = model<{ source: string }>(ctx.body(), { source: 'str' })
   const source = data.source.replaceAll('\r\n', '\n').trim()
-  if (!source) throw new ValueErr('請填寫指南內容')
+  if (!source) throw new ValueErr('請填寫說明中心內容')
   if (Array.from(source).length > GUIDE_MAX) throw tooLong()
   const isDefault = source === DEFAULT_GUIDE().trim()
   ctx.con.tx(() => {

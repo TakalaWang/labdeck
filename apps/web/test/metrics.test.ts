@@ -246,10 +246,8 @@ test('GPU monthly report', async () => {
     err(await get(`/api/metrics/gpu-monthly.csv?month=${encodeURIComponent(bad)}`), 400)
   }
   expect(calls).toEqual([])
-  const last = new Date()
-  last.setDate(0)
-  expect(ok(await get('/api/metrics/gpu-monthly')).month).toBe(localIso(last).slice(0, 7))
-  const thisMonth = ok(await get(`/api/metrics/gpu-monthly?month=${localIso(new Date()).slice(0, 7)}`)) // counts up to now
+  const thisMonth = ok(await get('/api/metrics/gpu-monthly')) // default: the current month, counted up to now
+  expect(thisMonth.month).toBe(localIso(new Date()).slice(0, 7))
   expect(thisMonth.by_user).toEqual([])
   expect(Math.abs(calls[calls.length - 1].time - Date.now() / 1000)).toBeLessThan(60)
 })

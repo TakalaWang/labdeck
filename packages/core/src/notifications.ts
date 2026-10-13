@@ -88,8 +88,8 @@ export function requestRejected(con: DB, r: Row, reason: string | null = null): 
   const site = config.siteName
   const why = reason ? `\n原因：${reason}` : ''
   const [subject, body] = r.kind === 'hosts'
-    ? [`[${site}] 主機使用申請已退回`, `你申請使用其他主機的申請已被退回。${why}\n可以修改需求後重新申請，如有疑問請聯絡助教。\n${config.publicUrl}/me`]
-    : [`[${site}] 帳號登記已退回`, `你的實驗室帳號登記已被退回。${why}\n可以修改後重新送出，如有疑問請聯絡助教。\n${config.publicUrl}/request`]
+    ? [`[${site}] 主機使用申請已退回`, `你申請使用其他主機的申請已被退回。${why}\n可以修改需求後重新申請，如有疑問請聯絡助教。\n${config.publicUrl}/apply`]
+    : [`[${site}] 帳號登記已退回`, `你的實驗室帳號登記已被退回。${why}\n可以修改後重新送出，如有疑問請聯絡助教。\n${config.publicUrl}/apply`]
   queue(con, 'email', 'request', `request:${r.id}:rejected`, subject, body, r.person_id, r.email)
 }
 

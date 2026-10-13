@@ -58,7 +58,7 @@
 
 `/api/admin/announcements/{id}/cancel-shutdown` 已移除（`404`）。
 
-## 新成員指南
+## 說明中心（新成員指南）
 
 Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預設（`packages/core/guide.md`）。
 替換字只有固定幾個：`{{site_name}}`、`{{oauth_name}}`、`{{public_url}}`、`{{data_dirs}}`（大括號內可有空白），以純字串取代設定值；
@@ -239,14 +239,14 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 每天一點：各主機 `lab_user_disk_bytes` 2 天內的最後一個值（`last_over_time(…[2d])`，錯過一晚的掃描不會掉成 0）依 owner 加總；
 所有主機都沒有值的日子為 `null`（例如第一次掃描之前）。依最新一點由大到小取前 10 名。
 
-`GET /api/metrics/gpu-monthly?month=YYYY-MM`（member，預設上個月）— GPU 使用月報
+`GET /api/metrics/gpu-monthly?month=YYYY-MM`（member，預設本月，算到目前為止）— GPU 使用月報
 ```json
 {"month": "2026-08", "by_user": [{"user": "alice", "gpu_hours": 812.5}],
  "by_host": [{"host": "gpu01", "gpu_hours": 1600.0}],
  "by_user_host": [{"user": "alice", "host": "gpu01", "gpu_hours": 400.0}]}
 ```
 計算：同一使用者在同一張卡上的多個 process 只算一次，每分鐘取樣（`count by (instance, uuid, user)` 的 1m subquery）。
-`GET /api/metrics/gpu-monthly.csv?month=` → CSV（user, host, gpu_hours）。
+`GET /api/metrics/gpu-monthly.csv?month=` → CSV（user, host, gpu_hours；預設同上）。
 
 ## 我的帳號
 
@@ -286,7 +286,7 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 
 事件（`events[].key`）：`expiry` 帳號即將到期（到期前 30／7／0 天，與網管頻道的到期提醒同一時機）；
 `maintenance` 我有受管帳號（`managed`、`desired=present`）的主機：發布維護公告時、維護開始前 24 小時。
-退回的通知不是選項（登記者還沒有這個頁面），一律寄到 SSO 的 email（有設定 SMTP 時）：登記或主機申請被退回時（event `request`，信中附網管填的原因）。
+退回的通知不是選項（登記者還沒有這個頁面），一律寄到 SSO 的 email（有設定 SMTP 時）：登記或主機申請被退回時（event `request`，信中附網管填的原因與申請頁 `/apply` 的連結）。
 **指派主機不寄任何通知**（不論待指派或快速指派、指派當下或工作完成後；由助教自行告知，網頁上的文字一律是「助教指派後會通知你，也可以隨時回到我的帳號查看」）。
 帳號 job 失敗時只通知網管頻道（runner 的 `[失敗] 指派 xiaoming @gpu01（#12）：<原因>`），本人在 `/me` 看到「開通失敗」。
 

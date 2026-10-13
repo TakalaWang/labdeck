@@ -215,6 +215,7 @@ test('request results and expiry reminders', async () => {
   expect([r[0].to_addr, r[0].event, r[0].person_id]).toEqual(['denied@example.edu', 'request', null])
   expect(r[0].subject).toContain('帳號登記已退回')
   expect(r[0].body).toContain('原因：請先找指導教授確認用途') // the reason is in the email
+  expect(r[0].body).toContain('https://portal.test/apply') // where to register again
   expect(r[0].body).not.toContain('臨時密碼')
 
   const soon = memberOn(con, 'soon', 'gpu01', { discord: ['expiry'], email: ['expiry'] }, '423456789012345678', 'soon@example.edu')

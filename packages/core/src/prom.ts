@@ -1,6 +1,6 @@
 import { config } from './config.ts'
 import { io } from './io.ts'
-import { iso, localIso, parseIso } from './time.ts'
+import { iso, parseIso } from './time.ts'
 import { ValueErr, cmp, pyRound, roundHalfEven, sortBy } from './util.ts'
 
 // Prometheus: fixed queries only, never PromQL from a request (api.md 監控資料).
@@ -560,12 +560,4 @@ export async function gpuMonthly(month: string) {
     by_host: total('host'),
     by_user_host: rows.map((r) => ({ ...r, gpu_hours: pyRound(r.gpu_hours, 1) })),
   }
-}
-
-/** The calendar month before today's, YYYY-MM. */
-export function lastMonth(): string {
-  const d = new Date()
-  d.setDate(1)
-  d.setDate(0)
-  return localIso(d).slice(0, 7)
 }

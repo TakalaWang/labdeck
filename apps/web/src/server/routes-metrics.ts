@@ -1,6 +1,6 @@
 import {
   RANGES, SPARK_RANGES, ValueErr, diskTrend, diskUsage, filesystems, fleet, gpuBoard, gpuHistory, gpuHours, gpuMonthly,
-  health, hostHistory, hostSeries, isoOf, lastMonth, pyFloatStr, userLoad,
+  health, hostHistory, hostSeries, isoOf, localDate, pyFloatStr, userLoad,
 } from '@labdeck/core'
 import { admin, member, route } from './app.ts'
 import { queryInt, queryStr } from './http.ts'
@@ -85,14 +85,17 @@ route('GET', '/api/metrics/disk', (ctx) => {
   return diskUsage()
 })
 
+/** The current month (month to date) unless ?month= names another. */
+const monthArg = (url: URL) => queryStr(url, 'month') || localDate().slice(0, 7)
+
 route('GET', '/api/metrics/gpu-monthly', (ctx) => {
   member(ctx)
-  return gpuMonthly(queryStr(ctx.url, 'month') || lastMonth())
+  return gpuMonthly(monthArg(ctx.url))
 })
 
 route('GET', '/api/metrics/gpu-monthly.csv', async (ctx) => {
   member(ctx)
-  const m = await gpuMonthly(queryStr(ctx.url, 'month') || lastMonth())
+  const m = await gpuMonthly(monthArg(ctx.url))
   return csvResponse(`gpu-monthly-${m.month}.csv`, ['user', 'host', 'gpu_hours'],
     m.by_user_host.map((r) => [r.user, r.host, pyFloatStr(r.gpu_hours)]))
 })
