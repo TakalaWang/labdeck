@@ -30,26 +30,33 @@ test('admin opens a host and its charts', async ({ page }) => {
   const errors = trackErrors(page);
   await login(page, 'tester');
   await pageOk(page, '/');
-  await expect(page.getByTestId('fleet-group-gpu')).toContainText('在線 1 / 1'); // home: per-group sparklines
+  // home: free GPUs in one line (to 主機), the 待指派 count for admins, no host health or fleet charts
+  await expect(page.getByTestId('home-free-gpus')).toBeVisible();
+  await expect(page.getByTestId('home-pending-requests')).toBeVisible();
+  await expect(page.getByTestId('my-processes')).toBeVisible();
+  await expect(page.getByTestId('host-health-gpu01')).toHaveCount(0);
   await pageOk(page, '/hosts');
-  const row = page.getByTestId('host-row-gpu01');
-  await expect(row).toBeVisible();
-  await row.getByRole('link', { name: 'gpu01' }).first().click();
+  await expect(page.getByTestId('gpu-strip')).toBeVisible();
+  const card = page.getByTestId('host-card-gpu01');
+  await expect(card).toBeVisible();
+  await page.getByTestId('view-table').click(); // the dense view
+  await expect(page).toHaveURL(/\/hosts\?view=table$/);
+  await expect(page.getByTestId('host-row-gpu01')).toBeVisible();
+  await page.getByTestId('view-cards').click();
+  await card.getByRole('link', { name: 'gpu01' }).first().click();
   await expect(page).toHaveURL(/\/hosts\/gpu01$/);
   await expect(page.getByText(/Ubuntu 20\.04/).first()).toBeVisible();
   await expect(page.locator('.recharts-surface').first()).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('tab', { name: '1 小時' }).click();
+  await page.getByRole('tab', { name: '7 天' }).click();
   await expect(page.locator('.recharts-surface').first()).toBeVisible();
-  // the host's tabs are links: 概況 / GPU / 使用者 / 磁碟
-  const tabs = page.getByRole('navigation', { name: 'gpu01 分頁' });
-  await expect(tabs.getByRole('link', { name: '概況' })).toHaveAttribute('aria-current', 'page');
-  await tabs.getByRole('link', { name: '磁碟' }).click();
-  await expect(page).toHaveURL(/\/hosts\/gpu01\?tab=disk$/);
-  await expect(page.getByRole('heading', { name: '掛載點', exact: true })).toBeVisible();
-  await tabs.getByRole('link', { name: '使用者' }).click();
-  await expect(page.locator('#accounts')).toBeVisible();
-  await page.reload(); // linkable: the tab survives a reload
-  await expect(page.locator('#accounts')).toBeVisible();
+  // one page: 規格與狀態 / GPU / 使用者 / 磁碟 / 趨勢, a sticky in-page nav
+  const nav = page.getByRole('navigation', { name: 'gpu01 段落' });
+  await nav.getByRole('link', { name: '磁碟' }).click();
+  await expect(page).toHaveURL(/\/hosts\/gpu01#disk$/);
+  await expect(page.locator('#disk').getByText('檔案系統')).toBeVisible();
+  await expect(page.locator('#users').getByTestId('host-users')).toBeVisible();
+  await page.goto('/hosts/gpu01?tab=disk'); // an old tab link lands on its section
+  await expect(page).toHaveURL(/\/hosts\/gpu01#disk$/);
   await expect(page.getByText(/IPMI|BMC/)).toHaveCount(0); // remote power control is gone
   expect(errors).toEqual([]);
 });
@@ -59,15 +66,28 @@ test('the sidebar has the grouped navigation', async ({ page }) => {
   await pageOk(page, '/');
   const sidebar = page.locator('[data-sidebar="sidebar"]').first();
   const links = await sidebar.getByRole('link').allInnerTexts();
-  expect(links.map((t) => t.trim()).filter(Boolean)).toEqual(['E2E Lab', '首頁', '主機', '使用量', '公告與維護', '我的帳號',
+  expect(links.map((t) => t.trim()).filter(Boolean)).toEqual(['E2E Lab', '首頁', '主機', '申請', '公告與維護', '說明中心', '我的帳號',
     '待指派', '人員與帳號', '主機管理', '維運']);
-  await sidebar.getByRole('link', { name: '使用量' }).click();
-  await expect(page).toHaveURL(/\/usage\?tab=gpu$/);
-  await expect(page.locator('main h1')).toHaveText('使用量');
-  await page.getByRole('navigation', { name: '使用量分頁' }).getByRole('link', { name: '月報' }).click();
-  await expect(page).toHaveURL(/\/usage\?tab=monthly$/);
-  await expect(sidebar.getByRole('link', { name: '使用量' })).toHaveAttribute('data-active', 'true');
-  await expect(page).toHaveTitle('月報 · 使用量 · E2E Lab');
+  await sidebar.getByRole('link', { name: '主機', exact: true }).click();
+  await expect(page).toHaveURL(/\/hosts$/);
+  await expect(page.locator('main h1')).toHaveText('主機');
+  await page.getByRole('navigation', { name: '主機分頁' }).getByRole('link', { name: '使用統計' }).click();
+  await expect(page).toHaveURL(/\/hosts\?tab=stats$/);
+  await expect(page.getByTestId('month-to-date')).toBeVisible(); // this month so far, no extra button
+  await expect(sidebar.getByRole('link', { name: '主機', exact: true })).toHaveAttribute('data-active', 'true');
+  await expect(page).toHaveTitle('使用統計 · 主機 · E2E Lab');
+  // no subtitle lines under page titles; explanations sit behind ⓘ
+  await pageOk(page, '/admin/requests');
+  await expect(page.getByText('這不是審核')).toHaveCount(0);
+  await page.getByTestId('info-tip').first().click();
+  await expect(page.getByTestId('info-tip-content')).toContainText('按「指派」就會建立帳號，這不是審核');
+  // an identity that isn't a member sees four pages
+  const newcomer = await (await page.context().browser()!.newContext()).newPage();
+  await login(newcomer, 'nobody');
+  await newcomer.goto('/');
+  const navNew = newcomer.locator('[data-sidebar="sidebar"]').first();
+  await expect(navNew.getByRole('link', { name: '說明中心' })).toBeVisible();
+  expect((await navNew.getByRole('link').allInnerTexts()).map((t) => t.trim()).filter(Boolean)).toEqual(['E2E Lab', '首頁', '申請', '公告與維護', '說明中心']);
 });
 
 test('unmanaged accounts are listed for adoption', async ({ page }) => {
@@ -105,40 +125,48 @@ test('same-name, same-uid accounts are suggested and alice is adopted in bulk', 
 
 test('host health lists gpu01 with its checks', async ({ page }) => {
   await login(page, 'tester');
-  await pageOk(page, '/admin/hosts?tab=health');
-  const row = page.getByTestId('health-row-gpu01');
-  await expect(row.getByTestId('health-reachable')).toHaveAttribute('data-status', 'ok');
-  await expect(row.getByTestId('health-os_eol')).toHaveAttribute('data-status', 'warn'); // the fake host is Ubuntu 20.04
-  await expect(row.getByTestId('health-gpu_missing')).toHaveAttribute('data-status', 'bad'); // lspci card, no nvidia-smi
+  await pageOk(page, '/admin/hosts?tab=health'); // the health tab became part of 主機管理
+  await expect(page).toHaveURL(/\/admin\/hosts$/);
+  // one icon per host: the worst check, the items that need attention in its tooltip / accessible name
+  const health = page.getByTestId('host-health-gpu01');
+  await expect(health).toHaveAttribute('data-status', 'bad'); // lspci card, no nvidia-smi
+  await expect(health).toHaveAttribute('aria-label', /GPU 數量/);
+  await health.hover();
+  await expect(page.getByRole('tooltip')).toContainText('GPU 數量');
+  await expect(page.getByTestId('monitored-gpu01')).toBeVisible(); // monitoring works: no 修復
   const board = await api(page.request, 'GET', '/api/admin/health');
   const checks = board.hosts.find((h: any) => h.host === 'gpu01').checks;
   expect(checks.map((c: any) => c.key)).toEqual(['reachable', 'monitoring', 'collect_age', 'apt', 'reboot_required', 'disk_root',
     'disk_any', 'smart', 'gpu_missing', 'driver_drift', 'os_eol']);
+  // the ⋯ menu holds the manual actions
+  await page.getByTestId('host-menu-gpu01').click();
+  for (const item of ['立即更新資料', '重新安裝監控', '編輯…', '刪除…']) await expect(page.getByRole('menuitem', { name: item })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: /^安裝\/更新監控$|^收集資料$/ })).toHaveCount(0);
   await pageOk(page, '/hosts/gpu01');
-  await expect(page.locator('#health').getByTestId('health-os_eol')).toHaveAttribute('data-status', 'warn');
-  await pageOk(page, '/hosts'); // admins see the worst check in the host list
-  await expect(page.getByTestId('host-health-gpu01')).toHaveAttribute('data-status', 'bad');
+  await expect(page.locator('#spec').getByTestId('health-os_eol')).toHaveAttribute('data-status', 'warn'); // Ubuntu 20.04
 });
 
 test('a newcomer registers; the admin creates the account and assigns gpu01 in the UI, no preview', async ({ browser }) => {
   const daveCtx = await browser.newContext();
   const dave = await daveCtx.newPage();
   await login(dave, 'dave');
-  await dave.goto('/request');
+  await dave.goto('/request'); // the old URL of 申請
+  await expect(dave).toHaveURL(/\/apply$/);
   const form = dave.getByTestId('register-form');
   await form.getByLabel('姓名').fill('Dave');
   await form.getByLabel('希望的帳號名稱').fill('dave');
   await form.getByLabel('用途').fill('e2e UI test');
   await form.getByLabel('GPU 張數').fill('1');
   await form.getByLabel('預計使用到').fill(new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10));
-  await form.getByRole('button', { name: '送出登記' }).click();
+  await form.getByRole('button', { name: '送出' }).click();
   await expect(dave.getByTestId('registration-waiting')).toBeVisible();
   await expect(dave.getByTestId('registration-waiting')).toContainText('e2e UI test');
   // home and member-only pages say the registration was received, not 「先登記需求」
   await dave.goto('/');
   await expect(dave.getByTestId('registration-status')).toHaveAttribute('data-state', 'pending');
-  await expect(dave.getByTestId('registration-status')).toContainText(/已收到你的登記（\d{4}-\d{2}-\d{2} 送出），等待助教指派/);
-  await expect(dave.getByText('先登記需求')).toHaveCount(0);
+  await expect(dave.getByTestId('registration-status')).toContainText(/已收到你的申請（\d{4}-\d{2}-\d{2} 送出），等待助教指派/);
+  await expect(dave.getByText('先到「申請」填寫需求')).toHaveCount(0);
   await dave.goto('/me');
   await expect(dave.getByTestId('registration-status')).toContainText('等待助教指派');
 
@@ -146,7 +174,8 @@ test('a newcomer registers; the admin creates the account and assigns gpu01 in t
   const admin = await adminCtx.newPage();
   await login(admin, 'tester');
   await admin.goto('/admin/requests');
-  const card = admin.getByRole('listitem').filter({ hasText: '新成員登記' }).filter({ hasText: 'Dave' });
+  const card = admin.getByRole('listitem').filter({ has: admin.locator('[data-kind="account"]') }).filter({ hasText: 'Dave' });
+  await expect(card.getByTestId(/^request-kind-/)).toHaveAttribute('aria-label', '新生登記');
   await card.getByRole('button', { name: /指派/ }).click();
   const panel = card.locator('[data-testid^="assign-panel-"]');
   await expect(panel.getByLabel('帳號名稱', { exact: true })).toHaveValue('dave');
@@ -181,7 +210,7 @@ test('a newcomer registers; the admin creates the account and assigns gpu01 in t
   await dave.getByRole('button', { name: '我已記下' }).click(); // …until acknowledged
   await expect(dave.getByTestId('temp-password')).toHaveCount(0);
   await dave.reload();
-  await expect(dave.getByText('主機帳號').first()).toBeVisible();
+  await expect(dave.getByText('我的主機').first()).toBeVisible();
   await expect(dave.getByTestId('temp-password')).toHaveCount(0);
   await dave.goto('/');
   await expect(dave.getByTestId('my-status')).toBeVisible();
@@ -199,17 +228,27 @@ test('no remote power control; old URLs redirect into the new sections', async (
   const errors = trackErrors(page);
   await login(page, 'tester');
   const moved: [string, RegExp][] = [
-    ['/gpus', /\/usage\?tab=gpu$/],
-    ['/disk', /\/usage\?tab=disk$/],
-    ['/reports/gpu-monthly?month=2026-08', /\/usage\?month=2026-08&tab=monthly$/],
+    ['/gpus', /\/hosts$/],
+    ['/gpus?idle=1', /\/hosts\?free=1$/],
+    ['/disk', /\/hosts$/],
+    ['/usage', /\/hosts$/],
+    ['/usage?tab=gpu&idle=1', /\/hosts\?free=1$/],
+    ['/usage?tab=cpu', /\/hosts$/],
+    ['/usage?tab=disk', /\/hosts$/],
+    ['/usage?tab=monthly&month=2026-08', /\/hosts\?tab=stats&month=2026-08$/],
+    ['/reports/gpu-monthly?month=2026-08', /\/hosts\?month=2026-08&tab=stats$/],
     ['/calendar', /\/announcements\?tab=calendar$/],
-    ['/health', /\/admin\/hosts\?tab=health$/],
+    ['/health', /\/admin\/hosts$/],
+    ['/admin/hosts?tab=health', /\/admin\/hosts$/],
+    ['/guide', /\/help$/],
+    ['/request', /\/apply$/],
+    ['/hosts/gpu01?tab=users', /\/hosts\/gpu01#users$/],
     ['/admin/accounts?tab=drift', /\/admin\/people\?tab=accounts&view=drift$/],
     ['/admin/jobs', /\/admin\/ops\?tab=jobs$/],
     ['/admin/announcements?date=2026-10-05', /\/admin\/ops\?date=2026-10-05&tab=announcements$/],
     ['/admin/guide', /\/admin\/ops\?tab=guide$/],
     ['/admin/audit', /\/admin\/ops\?tab=audit$/],
-    ['/admin/power', /\/admin\/hosts\?tab=hosts$/],
+    ['/admin/power', /\/admin\/hosts$/],
   ];
   for (const [from, to] of moved) {
     await pageOk(page, from);
@@ -225,8 +264,6 @@ test('no remote power control; old URLs redirect into the new sections', async (
   const refused = await page.request.post('/api/admin/announcements', { headers, data: plan });
   expect(refused.status()).toBe(400);
   expect((await refused.json()).error).toContain('排程關機請到主機管理選取主機後設定');
-  await pageOk(page, '/admin/ops?tab=announcements');
-  await expect(page.getByText(/排程關機/)).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -237,12 +274,12 @@ test('every page renders for an admin and a member', async ({ browser }) => {
   await login(adminPage, 'tester');
   const people: any[] = await api(adminPage.request, 'GET', '/api/admin/people');
   const jobs: any[] = await api(adminPage.request, 'GET', '/api/admin/jobs');
-  const member = ['/', '/hosts', '/hosts/gpu01', '/hosts/gpu01?tab=gpu', '/hosts/gpu01?tab=users', '/hosts/gpu01?tab=disk',
-    '/usage?tab=gpu', '/usage?tab=cpu', '/usage?tab=disk', '/usage?tab=monthly', '/me', '/announcements', '/announcements?tab=calendar', '/guide'];
+  const member = ['/', '/hosts', '/hosts?view=table', '/hosts?free=1', '/hosts?tab=stats', '/hosts?tab=stats&month=2026-08', '/hosts/gpu01',
+    '/apply', '/me', '/announcements', '/announcements?tab=calendar', '/help'];
   const adminOnly = [
     '/admin/requests', '/admin/people', '/admin/people?tab=accounts', '/admin/people?tab=accounts&view=drift',
     '/admin/people?tab=accounts&view=uid', '/admin/people?tab=accounts&view=idle', '/admin/people?tab=accounts&view=unmanaged',
-    '/admin/people?tab=accounts&view=suggest', `/admin/people/${people[0].id}`, '/admin/hosts', '/admin/hosts?tab=health',
+    '/admin/people?tab=accounts&view=suggest', `/admin/people/${people[0].id}`, '/admin/hosts',
     '/admin/ops', '/admin/ops?tab=announcements', '/admin/ops?tab=announcements&date=2026-10-05', '/admin/ops?tab=guide',
     '/admin/ops?tab=audit', `/admin/jobs/${jobs[0].id}`,
   ];
@@ -279,7 +316,7 @@ test('admin edits the new-member guide and a member reads it; the calendar feed 
   await expect(preview).toHaveCount(0);
   await expect(admin.getByLabel('Markdown').first()).toHaveValue(new RegExp(`^# ${marker}\\n\\n歡迎來到 \\{\\{site_name\\}\\}。`)); // the edit survived
   await admin.getByRole('button', { name: '儲存', exact: true }).click();
-  await expect(admin.getByText('已儲存新成員指南').first()).toBeVisible();
+  await expect(admin.getByText('已儲存說明中心').first()).toBeVisible();
   const audit = await api(admin.request, 'GET', '/api/admin/audit');
   expect(audit.rows[0]).toMatchObject({ actor: 'tester', action: 'guide_update', target: 'page/guide', detail: { default: false } });
   expect(adminErrors).toEqual([]);
@@ -288,8 +325,9 @@ test('admin edits the new-member guide and a member reads it; the calendar feed 
   const daveErrors = trackErrors(dave);
   await login(dave, 'dave');
   await pageOk(dave, '/me');
-  await dave.getByRole('link', { name: '新成員指南' }).first().click();
-  await expect(dave).toHaveURL(/\/guide$/);
+  await dave.locator('[data-sidebar="sidebar"]').getByRole('link', { name: '說明中心' }).click();
+  await expect(dave).toHaveURL(/\/help$/);
+  await expect(dave.locator('main h1').first()).toHaveText('說明中心');
   const guide = dave.getByTestId('guide');
   await expect(guide).toContainText(marker);
   await expect(guide).toContainText('歡迎來到 E2E Lab。');
@@ -325,20 +363,17 @@ test('the sections fit a 375 px phone screen', async ({ browser }) => {
   const long = `ssh -o StrictHostKeyChecking=accept-new -L 8888:localhost:8888 -J jump@bastion.example.org ${'x'.repeat(120)}@gpu01`;
   const guide = await api(page.request, 'GET', '/api/admin/guide');
   await api(page.request, 'PUT', '/api/admin/guide', { source: `${guide.source}\n\n1. 一行很長的指令：\n\n   \`\`\`bash\n   ${long}\n   \`\`\`\n` });
-  await pageOk(page, '/guide');
+  await pageOk(page, '/help');
   await expect(page.getByTestId('guide')).toContainText('x'.repeat(120));
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), '/guide').toBeLessThanOrEqual(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), '/help').toBeLessThanOrEqual(0);
   await api(page.request, 'PUT', '/api/admin/guide', { source: guide.source });
   // the host list turns into cards
   await pageOk(page, '/hosts');
   await expect(page.getByTestId('host-card-gpu01')).toBeVisible();
-  for (const path of ['/', '/guide', '/hosts', '/announcements?tab=calendar', '/admin/ops?tab=guide', '/admin/ops?tab=jobs', '/hosts/gpu01',
-    '/admin/people?tab=accounts', '/usage?tab=monthly']) {
+  for (const path of ['/', '/help', '/hosts', '/hosts?view=table', '/hosts?tab=stats', '/hosts/gpu01', '/apply', '/me',
+    '/announcements?tab=calendar', '/admin/hosts', '/admin/requests', '/admin/people', '/admin/ops?tab=guide', '/admin/ops?tab=jobs',
+    '/admin/people?tab=accounts']) {
     await pageOk(page, path);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0);
   }
-  await pageOk(page, '/usage?tab=gpu');
-  await expect(page.getByText('gpu01').first()).toBeVisible();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
 });

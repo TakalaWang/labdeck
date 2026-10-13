@@ -26,7 +26,7 @@ test('an adopted member registers; the admin links her existing account (no self
   const admin = await (await browser.newContext()).newPage();
   await login(admin, 'tester');
   await admin.goto('/admin/requests');
-  const card = admin.getByRole('listitem').filter({ hasText: '新成員登記' }).filter({ hasText: '舊成員' });
+  const card = admin.getByRole('listitem').filter({ has: admin.locator('[data-kind="account"]') }).filter({ hasText: '舊成員' });
   await card.getByRole('button', { name: /指派/ }).click();
   await card.getByText('連結既有帳號').click();
   await card.getByLabel('搜尋要連結的人員').first().fill('alice');
@@ -43,17 +43,18 @@ test('an adopted member registers; the admin links her existing account (no self
 test('primary users: the admin stars alice on gpu01, members see her on the host pages', async ({ browser }) => {
   const admin = await (await browser.newContext()).newPage();
   await login(admin, 'tester');
-  await admin.goto('/hosts/gpu01?tab=users');
-  await admin.locator('#accounts').getByRole('button', { name: '將 alice 設為主要使用者' }).click();
-  await expect(admin.getByTestId('primary-users')).toContainText('alice');
+  await admin.goto('/hosts/gpu01#users');
+  await admin.locator('#users').getByRole('button', { name: '將 alice 設為主要使用者' }).click();
+  await expect(admin.locator('#users').getByRole('button', { name: '取消 alice 的主要使用者' })).toBeVisible();
   const dave = await (await browser.newContext()).newPage();
   await login(dave, 'dave');
   const hosts: any[] = await api(dave.request, 'GET', '/api/hosts');
   expect(hosts.find((h) => h.name === 'gpu01').primary_users).toEqual([{ username: 'alice', name: 'Alice' }]);
-  await dave.goto('/hosts/gpu01?tab=users');
-  await expect(dave.getByTestId('primary-users')).toContainText('alice');
-  await dave.goto('/hosts');
-  await expect(dave.getByTestId('host-row-gpu01')).toContainText('alice');
+  await dave.goto('/hosts/gpu01?tab=users'); // an old tab link: redirected to the 使用者 section
+  await expect(dave).toHaveURL(/\/hosts\/gpu01#users$/);
+  // primary users come first in 使用者 and are named in 規格與狀態
+  await expect(dave.getByTestId('host-users').getByRole('row').nth(1)).toContainText('alice');
+  await expect(dave.locator('#spec')).toContainText('alice（Alice）');
 });
 
 test('carol asks for more hosts (needs only); assigning gpu01 applies only her account, without a preview', async ({ browser }) => {
@@ -66,8 +67,8 @@ test('carol asks for more hosts (needs only); assigning gpu01 applies only her a
 
   const carol = await (await browser.newContext()).newPage();
   await login(carol, 'carol');
-  await carol.goto('/me');
-  const form = carol.getByRole('form', { name: '申請使用其他主機' });
+  await carol.goto('/apply');
+  const form = carol.getByRole('form', { name: '申請使用主機' });
   await form.getByLabel('用途').fill('e2e: back on gpu01');
   await form.getByLabel('GPU 張數').fill('1');
   await form.getByLabel('預計使用到').fill('2099-01-01');
@@ -75,7 +76,7 @@ test('carol asks for more hosts (needs only); assigning gpu01 applies only her a
   await expect(carol.getByTestId('host-request-pending')).toBeVisible();
 
   await admin.goto('/admin/requests');
-  const item = admin.getByRole('listitem').filter({ hasText: '既有成員申請主機' }).filter({ hasText: 'carol' });
+  const item = admin.getByRole('listitem').filter({ has: admin.locator('[data-kind="hosts"]') }).filter({ hasText: 'carol' });
   await item.getByRole('button', { name: /指派/ }).click();
   await item.getByTestId('assign-host-gpu01').getByRole('checkbox').check();
   await item.getByRole('button', { name: '指派主機' }).click();
@@ -101,8 +102,8 @@ test('carol asks for more hosts (needs only); assigning gpu01 applies only her a
 test('an old unassigned account is deleted with its home: previewed, then applied', async ({ page }) => {
   await login(page, 'tester');
   expect(gpu01('getent', 'passwd', 'bob')).toMatch(/^bob:x:1002:/);
-  await page.goto('/hosts/gpu01#accounts'); // a link from before the host tabs: opens 使用者
-  await page.locator('#accounts').getByRole('button', { name: '移除 bob' }).click();
+  await page.goto('/hosts/gpu01#users');
+  await page.locator('#users').getByRole('button', { name: '移除 bob' }).click();
   await page.getByRole('menuitem', { name: /^刪除/ }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('同時刪除家目錄').click();
@@ -143,7 +144,8 @@ test('an admin promotes dave straight from the people list; demotion only throug
   await dialog.getByRole('button', { name: '設為管理員' }).click();
   await expect(admin.getByText('已將 Dave 設為管理員').first()).toBeVisible();
   await expect(row.getByTestId('promote')).toHaveCount(0); // already an admin: no button, and no demote button either
-  await expect(row).toContainText('管理員');
+  await expect(row.getByTestId('role-dave')).toHaveAttribute('aria-label', '管理員'); // the role is an icon with its word as its name
+  await expect(row.getByRole('button', { name: '將 dave 設為管理員' })).toHaveCount(0);
   const audit = await api(admin.request, 'GET', '/api/admin/audit');
   expect(audit.rows[0]).toMatchObject({ actor: 'tester', action: 'person_promote', target: 'dave' });
   await expect

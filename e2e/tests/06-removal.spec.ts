@@ -98,8 +98,8 @@ test('移除成員: dave is offboarded, gpu01 deleted with his home after previe
 test('移除某台主機的帳號: carol is locked on gpu01 from the host page (previewed)', async ({ page }) => {
   await login(page, 'tester');
   expect(gpu01('chage', '-l', 'carol')).not.toMatch(/Account expires\s*:\s*Jan 02, 1970/);
-  await page.goto('/hosts/gpu01?tab=users');
-  await page.locator('#accounts').getByRole('button', { name: '移除 carol' }).click();
+  await page.goto('/hosts/gpu01#users');
+  await page.locator('#users').getByRole('button', { name: '移除 carol' }).click();
   await page.getByRole('menuitem', { name: /^鎖定/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: '鎖定帳號' }).click();
   await page.getByRole('button', { name: '查看' }).click();
@@ -112,7 +112,7 @@ test('移除某台主機的帳號: carol is locked on gpu01 from the host page (
   expect(gpu01('chage', '-l', 'carol')).toMatch(/Account expires\s*:\s*Jan 02, 1970/);
   expect(gpu01('getent', 'passwd', 'carol')).toMatch(/^carol:/); // locked, not deleted
   // reserved accounts (admin = RESERVED_USERS here) and the bot never get the menu
-  await page.goto('/hosts/gpu01?tab=users');
-  await expect(page.locator('#accounts').getByRole('button', { name: '移除 admin' })).toHaveCount(0);
-  await expect(page.locator('#accounts').getByRole('button', { name: '移除 labbot' })).toHaveCount(0);
+  await page.goto('/hosts/gpu01#users');
+  await expect(page.locator('#users').getByRole('button', { name: '移除 admin' })).toHaveCount(0);
+  await expect(page.locator('#users').getByRole('button', { name: '移除 labbot' })).toHaveCount(0);
 });
