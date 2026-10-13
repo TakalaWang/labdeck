@@ -305,26 +305,30 @@ users.yaml 語意（playbook 自己強制）：
 
 ## 約定 H：網頁導覽與網址
 
-側欄分兩組，每一項是一個頁面；頁面內的分頁以 `?tab=<id>` 表示（可直接連結、重新整理後保留；`components/route-tabs.tsx`），
-分頁自己的參數（篩選、月份、頁碼…）放在同一個網址，切換分頁時丟掉。
+側欄分兩組，每一項是一個頁面，每一頁回答一個問題；頁面內的分頁以 `?tab=<id>` 表示（可直接連結、重新整理後保留；`components/route-tabs.tsx`），
+分頁自己的參數（篩選、月份…）放在同一個網址，切換分頁時丟掉。頁首只有標題與動作（沒有副標題）；需要解釋的頁面在標題旁放 ⓘ（滑鼠移上或點擊顯示）。
+狀態一律以圖示 + 顏色表示、文字放在 tooltip 與無障礙名稱；次要動作是有 tooltip 的圖示按鈕，只有主要動作保留文字。
 
-| 側欄 | 網址 | 分頁 |
+| 側欄 | 網址 | 回答的問題／內容 |
 |---|---|---|
-| 首頁 | `/` | 總覽、最新公告、我的狀態 |
-| 主機 | `/hosts`、`/hosts/{name}` | 主機頁：`overview` 概況（含管理員的健康檢查與主機設定）／`gpu`／`users` 使用者／`disk` 磁碟 |
-| 使用量 | `/usage` | `gpu` GPU 即時（預設）／`cpu` CPU·記憶體／`disk` 磁碟／`monthly` 月報 |
-| 公告與維護 | `/announcements` | `list` 公告（公開）／`calendar` 維護日曆（成員） |
-| 我的帳號 | `/me` | （新成員指南 `/guide` 從這裡與使用者選單連過去） |
-| 待指派（管理） | `/admin/requests` | （側欄顯示待處理筆數；管理員首頁有「待指派 N 筆」卡片） |
+| 首頁 | `/` | 我現在怎樣：帳號狀態、我正在跑的程序、「現在有 N 張 GPU 有空」（連到主機）、最新公告；管理員另有「待指派 N 筆」小卡。不顯示主機健康 |
+| 主機 | `/hosts`、`/hosts/{name}` | 哪裡有空 GPU、誰在用：GPU 摘要列（總數／使用中／有空）、依區域（主機群組）分組的主機卡片（每張 GPU 的使用率、記憶體與使用者，CPU／記憶體／磁碟小量表），`?zone=`、`?free=1`（只看有空 GPU）、`?view=table`（密集表格）；`?tab=stats` 使用統計（GPU 月報與個人排行，預設本月到今天，`?month=` 看過去月份）。主機頁是一整頁、有固定在上方的段落導覽：`#spec` 規格與狀態、`#gpu`、`#users` 使用者、`#disk` 磁碟、`#trends` 趨勢（24 小時／7 天） |
+| 申請 | `/apply` | 成員：填需求（用途、GPU 張數、每張最低顯存、預計期間）申請主機，並看自己的申請與狀態；尚未開通的 SSO 身分：登記表單與等待中／已退回狀態 |
+| 公告與維護 | `/announcements` | `list` 公告（公開）／`calendar` 維護日曆（成員）；排程關機的公告顯示關機時間與狀態 |
+| 說明中心 | `/help` | 說明（內建預設，可由管理員編輯；成員專區只給成員） |
+| 我的帳號 | `/me` | SSH 金鑰、臨時密碼、我的主機與 ssh 連線指令、通知設定 |
+| 待指派（管理） | `/admin/requests` | 已登入並登記、等管理員分配主機的人（新生登記／既有成員申請更多 GPU）；按「指派」就建立帳號，不是審核。側欄顯示待處理筆數 |
 | 人員與帳號（管理） | `/admin/people`、`/admin/people/{id}` | `people` 人員／`accounts` 主機帳號（子分類 `?view=all\|drift\|uid\|idle\|unmanaged\|suggest`） |
-| 主機管理（管理） | `/admin/hosts` | `hosts` 主機／`health` 健康 |
-| 維運（管理） | `/admin/ops`、`/admin/jobs/{id}` | `jobs` 工作／`announcements` 公告管理／`guide` 指南編輯／`audit` 稽核紀錄 |
+| 主機管理（管理） | `/admin/hosts` | 依區域分組的主機、健康圖示（需要注意的項目在 tooltip）、監控狀態（「修復」／「開始監控」）、⋯ 選單（立即更新資料、重新安裝監控、編輯、刪除）；勾選主機或整個區域可「排程關機」，排程中的關機列在本頁並可取消；新增主機是步驟清單 |
+| 維運（管理） | `/admin/ops`、`/admin/jobs/{id}` | `jobs` 工作／`announcements` 公告管理／`guide` 說明中心編輯／`audit` 稽核紀錄 |
 
-尚未成為成員的 SSO 身分只看到首頁、公告與維護、登記、新成員指南。舊網址由 `apps/web/src/proxy.ts` 以 307 轉到新位置（原有參數保留）：
-`/gpus`→`/usage?tab=gpu`、`/disk`→`?tab=disk`、`/reports/gpu-monthly`→`/usage?tab=monthly`、
-`/calendar`→`/announcements?tab=calendar`、`/health`→`/admin/hosts?tab=health`、`/admin/accounts?tab=X`→`/admin/people?tab=accounts&view=X`、
-`/admin/jobs`、`/admin/announcements`、`/admin/guide`、`/admin/audit`→`/admin/ops?tab=…`、`/admin/power`→`/admin/hosts`。
-通知裡的連結：`/admin/jobs/{id}`、`/announcements`、`/me`、`/apply`（退回通知）、`/admin/requests`。
+成員看到 6 項，管理員另加 4 項；尚未成為成員的 SSO 身分只看到首頁、申請、公告與維護、說明中心（未登入只有首頁、公告與維護）。
+舊網址由 `apps/web/src/proxy.ts` 以 307 轉到新位置（原有參數保留）：
+`/usage`（各分頁）→ `/hosts`（`tab=monthly` → `/hosts?tab=stats`，`idle=1` → `free=1`）、`/gpus`、`/disk` → `/hosts`、`/reports/gpu-monthly` → `/hosts?tab=stats`、
+`/hosts/{name}?tab=overview|gpu|users|disk` → `/hosts/{name}#spec|#gpu|#users|#disk`、`/guide` → `/help`、`/request` → `/apply`、
+`/calendar` → `/announcements?tab=calendar`、`/health`、`/admin/hosts?tab=…`、`/admin/power` → `/admin/hosts`、
+`/admin/accounts?tab=X` → `/admin/people?tab=accounts&view=X`、`/admin/jobs`、`/admin/announcements`、`/admin/guide`、`/admin/audit` → `/admin/ops?tab=…`。
+伺服器送出的連結（通知、iCal、說明中心內文）一律用新網址：通知裡的 `/admin/jobs/{id}`、`/announcements`、`/me`、`/apply`（退回通知）、`/admin/requests`。
 
 ## 已知的安全取捨
 

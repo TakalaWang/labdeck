@@ -17,10 +17,10 @@
 
 - **主機清冊與硬體自動收集**：OS、kernel、CPU、RAM、GPU、NVIDIA driver/CUDA、磁碟、掛載點，每晚自動更新
 - **帳號生命週期**：既有帳號認領、各主機授權、鎖定、到期、線上申請與核准、SSH key 自助管理；UID 集中分配，所有變更先 `--check --diff` 再套用
-- **監控**：GPU／CPU／RAM／磁碟／網路、每位使用者的 CPU／RAM／磁碟用量、SMART；網頁內建圖表（主機總覽，「使用量」的 GPU 即時、CPU·記憶體、磁碟與月報）
+- **監控**：GPU／CPU／RAM／磁碟／網路、每位使用者的 CPU／RAM／磁碟用量、SMART；網頁內建「主機」頁（每張 GPU 誰在用、哪裡有空）、各主機頁（使用者、磁碟、趨勢）與使用統計（GPU 月報）
 - **告警**：主機離線、GPU 消失、掛載點消失、磁碟將滿、記憶體不足／swap／OOM（附上用量最多的使用者）、GPU 過熱、SMART 異常、收集腳本停擺，送到 Discord
 - **個人通知**（選填）：帳號到期、主機維護，以 Discord 提及或 Email 通知
-- **新成員指南與維護日曆**：管理員在網頁上編輯的 Markdown 指南；公告與主機維護的月曆，可用 iCal 網址訂閱
+- **說明中心與維護日曆**：管理員在網頁上編輯的 Markdown 說明；公告與主機維護的月曆，可用 iCal 網址訂閱
 - **排程關機**：選主機與時間，到時自動關機（不遠端開機），公告並以 Discord 提及與 Email 通知受影響的人；遠端電源控制（IPMI）目前已移除
 - **稽核紀錄**：誰在何時對哪台主機做了什麼
 
@@ -78,7 +78,7 @@ docker compose up -d
 docker compose exec web labdeck add-admin <sso_id> <linux_username>
 ```
 
-之後在網頁 `/admin/hosts` 新增主機，於監控主機上 bootstrap 一次 bot 帳號，再按「安裝監控」與「收集資料」。
+之後在網頁 `/admin/hosts` 新增主機，照畫面上的步驟在監控主機上 bootstrap 一次 bot 帳號，再按「已完成，開始監控」；之後收集與監控更新都是自動的。
 升級：`docker compose pull && docker compose up -d`（見 [docs/deploy.md](docs/deploy.md#升級)）；從舊名稱 lab-dashboard 升級：見 [docs/deploy.md](docs/deploy.md#從-lab-dashboard-升級)（volume 名稱改變）。
 也可以啟用自動更新：監控主機定時從 GHCR 拉新版，健康檢查沒過就自動換回舊版（見 [docs/deploy.md](docs/deploy.md#自動更新cd)）。
 
@@ -92,7 +92,7 @@ docker compose exec web labdeck add-admin <sso_id> <linux_username>
 | `.env` | 網址、站名、時區、OAuth、bot 帳號、保留帳號、UID 區段、資料碟 glob、通知管道；變數與預設值見 `.env.example` 與 design.md 約定 B |
 | `secrets/` | SSH key、vault 密碼、`vault.yml`（ansible-vault 加密）、node_exporter 憑證與密碼、Discord webhook；見約定 A 與 `ansible/vault.yml.example` |
 | `deploy/` | Caddy 憑證來源（由 `.env` 的 `CADDY_TLS` 選）、Prometheus 告警規則、Alertmanager 路由 |
-| 網頁 | 主機、群組、帳號與授權、管理員（只能升級；降級用伺服器指令，見 docs/admin-guide.md）、新成員指南 |
+| 網頁 | 主機、群組、帳號與授權、管理員（只能升級；降級用伺服器指令，見 docs/admin-guide.md）、說明中心 |
 
 `.env` 與 `secrets/` 都在 `.gitignore` 內，請另外備份。
 
