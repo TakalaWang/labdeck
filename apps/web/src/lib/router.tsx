@@ -7,9 +7,13 @@ import { type ComponentProps, useCallback, useEffect, useState } from 'react'
 
 type LinkProps = Omit<ComponentProps<typeof NextLink>, 'href'> & { to: string; end?: boolean }
 
-export function Link({ to, end: _end, ...props }: LinkProps) {
+/**
+ * No prefetching: every page renders in the browser from the JSON API, so a prefetched route payload saves nothing,
+ * and a page full of links (sidebar, host cards, GPU tiles) would otherwise fire a burst of requests on every load.
+ */
+export function Link({ to, end: _end, prefetch = false, ...props }: LinkProps) {
   void _end
-  return <NextLink href={to} {...props} />
+  return <NextLink href={to} prefetch={prefetch} {...props} />
 }
 
 /** Active-state styling is done by the caller (SidebarMenuButton isActive). */
