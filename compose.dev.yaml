@@ -2,7 +2,7 @@
 #   ./labdeck dev              起整套：http://localhost:8080 （Next.js dev server 與 runner 改 code 即時生效；以 dev 登入是管理員）
 #   ./labdeck tool npm test    在 toolbox 內跑任何指令（= docker compose -f compose.dev.yaml run --rm toolbox …）
 # 與正式的 compose.yaml 無關：不讀 .env、不用 secrets/、沒有 TLS。假 OAuth（任何名稱都能登入）與假主機 gpu01 同 e2e，
-# port 只綁 127.0.0.1；測試用的 secrets 產生在 volume 內。與 e2e 共用 8080、9999 port，不能同時跑。
+# port 只綁 127.0.0.1；測試用的 secrets 產生在 volume 內。與 KEEP=1 的 e2e 共用 8080、9999 port，不能同時跑。
 name: labdeck-dev
 
 x-env: &env

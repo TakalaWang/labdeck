@@ -95,7 +95,7 @@ toolbox 以工作目錄的 owner 身分執行（Linux 上就是你自己），�
 `e2e/run.sh`（`./labdeck e2e`）會先建 `labdeck-e2e-driver:local`，再在其中重跑自己：容器經主機的 Docker socket
 （`/var/run/docker.sock`）操作 compose，repo 以相同路徑掛進容器，所以 compose 的相對路徑在主機上一樣成立。
 它把 repo 複製到 `e2e/.work/app`、產生測試用 `.env` 與 `secrets/`、建置 image、起 `compose.yaml` + `e2e/compose.e2e.yaml`（專案 `labdeck-e2e`），
-然後把自己接上 `labdeck-e2e_lab` 網路，以 socat 把容器內的 localhost:8080／9999 轉給 caddy 與 mock-oauth，再跑 Playwright。
+然後把自己接上 `labdeck-e2e_lab` 網路，以 socat 把容器內的 localhost:8080／9999 轉給 caddy 與 mock-oauth，再跑 Playwright。預設不占用主機的連接埠，只有 `KEEP=1` 時才會加上 `e2e/compose.keep.yaml`。
 
 - `KEEP=1`：跑完保留環境（主機上 http://localhost:8080 ，以 `tester` 或任何名稱登入）；`SKIP_BUILD=1`：不重建 image。
 - 參數傳給 Playwright，例如 `./labdeck e2e -g CSRF`。瀏覽器是 headless（在容器內），`--headed` 不能用。
@@ -103,7 +103,7 @@ toolbox 以工作目錄的 owner 身分執行（Linux 上就是你自己），�
 
 ## 疑難排解
 
-- **port 8080／9999 被占用**：開發環境與 e2e 都用這兩個 port（只綁 127.0.0.1），不能同時跑。`docker ps` 找 `labdeck-dev-*`、`labdeck-e2e-*`，
+- **port 8080／9999 被占用**：開發環境與 `KEEP=1` 的 e2e 都用這兩個 port（只綁 127.0.0.1），不能同時跑。`docker ps` 找 `labdeck-dev-*`、`labdeck-e2e-*`，
   `./labdeck dev down` 或照 e2e 印出的拆除指令處理。
 - **改了程式但開發環境沒反應**：Docker Desktop 偶爾收不到檔案變更通知；在 `compose.dev.yaml` 的 web 加 `WATCHPACK_POLLING: "true"`。
   改了 `package.json`／`package-lock.json` 後重啟 web（`./labdeck dev restart deps web`），改了 runner 的相依套件或 Dockerfile 則 `./labdeck dev`（重建 image）。

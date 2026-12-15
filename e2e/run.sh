@@ -127,7 +127,10 @@ chmod 755 "$S"
 chmod 644 "$S"/*
 
 echo "== 啟動 compose"
-dc up -d --wait --wait-timeout 300
+# Playwright uses the driver network. Only publish ports for interactive use.
+extra=()
+if [[ ${KEEP:-0} == 1 ]]; then extra=(-f e2e/compose.keep.yaml); fi
+dc "${extra[@]}" up -d --wait --wait-timeout 300
 # 本容器接上 compose 網路，localhost:8080／9999 轉給 caddy／mock-oauth：瀏覽器與測試看到的網址和在主機上相同
 docker network connect "$NETWORK" "$HOSTNAME"
 socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr TCP:caddy:8080 2>>"$LOGS/socat.log" &

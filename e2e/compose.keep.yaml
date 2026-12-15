@@ -1,0 +1,6 @@
+# KEEP=1 allows interactive use from the host after Playwright exits.
+services:
+  caddy:
+    ports: !override ["127.0.0.1:8080:8080"]
+  mock-oauth:
+    ports: ["127.0.0.1:9999:9999"]

@@ -44,7 +44,7 @@ Node.js、Rust、Python、Ansible、Playwright 都在容器內，經 repo 根目
 ```sh
 ./labdeck lint         # 型別檢查、eslint、next build、cargo fmt/clippy、playbook syntax-check、Alertmanager 設定
 ./labdeck test         # vitest（core、API route handler、runner；不連網、不碰主機）、cargo test、Prometheus 告警規則
-./labdeck e2e          # 端對端（約 5–10 分鐘，需空出 8080、9999 port）；KEEP=1 跑完保留環境、SKIP_BUILD=1 不重建 image
+./labdeck e2e          # 端對端（約 5–10 分鐘）；KEEP=1 跑完保留環境（才需空出 8080、9999 port）、SKIP_BUILD=1 不重建 image
 ./labdeck build        # 建置正式的三個 image（改了 Dockerfile 時）
 ```
 

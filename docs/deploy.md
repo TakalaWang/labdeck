@@ -368,6 +368,6 @@ FastAPI 後端、Vite SPA 與 `ansible/inventory/portal.py` 已換成 TypeScript
 - 端對端：`./labdeck e2e`（= `e2e/run.sh`；需 Docker 可跑 privileged 容器，約 5–10 分鐘）。它把 repo 複製到 `e2e/.work/app`、
   產生測試用 `secrets/` 與 `.env`，以 `compose.yaml` + `e2e/compose.e2e.yaml` 起整套服務，另加假 OAuth provider（`e2e/mock_oauth.py`，
   兼當假 Discord（OAuth 與 webhook 收件端）與 SMTP 收件端，內容可由 `http://localhost:9999/_sink` 讀取）與一台假的 Ubuntu 20.04 主機 `gpu01`（`e2e/target/`，systemd + sshd），
-  再在 Playwright 容器內跑 `e2e/tests/`。網頁在 http://localhost:8080 （需空出 8080、9999 port）。`KEEP=1` 跑完不拆環境、`SKIP_BUILD=1` 不重建 image；
+  再在 Playwright 容器內跑 `e2e/tests/`。預設不占用主機連接埠。`KEEP=1` 跑完保留環境並開放 http://localhost:8080 （需空出 8080、9999 port）、`SKIP_BUILD=1` 不重建 image；
   各服務的 log 在 `e2e/.work/logs/`，Playwright 報告在 `e2e/playwright-report/index.html`。
   除了下載 image 與 npm 套件，測試不連外部服務，也不碰任何真實主機。
