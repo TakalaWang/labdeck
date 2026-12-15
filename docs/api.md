@@ -79,7 +79,7 @@
 |---|---|---|
 | GET | `/api/admin/shutdowns/preview?hosts=gpu01,gpu02` | → 見下；沒有主機或有不在清冊的主機 `400` |
 | GET | `/api/admin/shutdowns` | → `[Shutdown]`：尚未執行（`scheduled`、`running`）的在前（時間近到遠），再來是關機時間在近 30 天內的（新到舊） |
-| POST | `/api/admin/shutdowns` | `{hosts: [name], at: "now" \| "YYYY-MM-DDTHH:MM", note?}` → `Shutdown`；`at` 也接受秒與時區（同公告的時間），須在現在 − 1 分鐘到 90 天內（`"now"` = 立即）；`hosts` 去重、清冊順序，空的或有不在清冊的主機 `400`；有主機已在另一個尚未執行（job `queued`、未取消）的排程關機中 `409`。公告、job（稽核 `enqueue`）與稽核 `shutdown_schedule`（`{hosts, at, job, note?}`）在同一個 transaction；之後發統一通知（`scheduled`） |
+| POST | `/api/admin/shutdowns` | `{hosts: [name], at: "now" \| "YYYY-MM-DDTHH:MM", note?}` → `Shutdown`；`at` 也接受秒與時區（同公告的時間），須在現在 − 1 分鐘到 90 天內（`"now"` = 立即）；`hosts` 去重、清冊順序，空的或有不在清冊的主機 `400`；有主機已在另一個尚未完成（job `queued` 或 `running`、未取消）的排程關機中 `409`。公告、job（稽核 `enqueue`）與稽核 `shutdown_schedule`（`{hosts, at, job, note?}`）在同一個 transaction；之後發統一通知（`scheduled`） |
 | POST | `/api/admin/shutdowns/{id}/cancel` | → `Shutdown`；只在 job 仍是 `queued` 時（條件式更新）：job 改為 `cancelled`、`shutdown_cancelled_at` 與公告的 `ends_at` 設為現在（公告從目前的列表消失；iCal 的 VEVENT 加 `STATUS:CANCELLED`）、稽核 `shutdown_cancel`（`{job}`）、統一通知（`cancelled`）；已開始執行 `409`「已開始執行，無法取消」、已取消 `409`、不存在 `404` |
 
 `GET /api/admin/shutdowns/preview`：
@@ -175,8 +175,8 @@ Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預�
 | GET | `/api/hosts/{name}` | member | → `HostDetail` |
 | POST | `/api/admin/hosts` | admin | `{name, address, group, ssh_no_retry?, room?, rack?, psu?, notes?}` → `Host`（已移除的 `bmc_*`、`console`、`boot_risk`、`no_shutdown` 忽略） |
 | POST | `/api/admin/hosts/import` | admin | `{csv}`（每行 `name,address,group`，其他欄數為該行錯誤）→ `{added: [name], skipped: [{name, reason}], errors: [{line, error}]}`（有任何 error 則全部不匯入） |
-| PUT | `/api/admin/hosts/{name}` | admin | 同新增欄位（不含 name）+ `monitored` → `Host` |
-| DELETE | `/api/admin/hosts/{name}` | admin | `{confirm: "<name>"}` → `{}`；受管帳號須都已取消開通（`desired=locked`）且在主機上已鎖定或不存在，或已刪除（`desired=absent` 且不存在），否則 `409` 並列出帳號；這些帳號列一併刪除 |
+| PUT | `/api/admin/hosts/{name}` | admin | 同新增欄位（不含 name）+ `monitored` → `Host`；排程關機等待或執行中變更位址回 `409` |
+| DELETE | `/api/admin/hosts/{name}` | admin | `{confirm: "<name>"}` → `{}`；受管帳號須都已取消開通（`desired=locked`）且在主機上已鎖定或不存在，或已刪除（`desired=absent` 且不存在），否則 `409` 並列出帳號；這些帳號列一併刪除。排程關機等待或執行中不得刪除主機（`409`） |
 | POST | `/api/admin/hosts/{name}/start-monitoring` | admin | → `{jobs: [agents 的 job_id, collect 的 job_id]}`；新增主機清單的「已完成，開始監控」：依序排入這台的 `agents`、`collect`（design.md「新增主機流程」） |
 | POST | `/api/admin/hosts/{name}/agents` | admin | → `{job_id}`（安裝／更新監控，⋯ 選單與「修復」用） |
 | POST | `/api/admin/hosts/{name}/collect` | admin | → `{job_id}` |

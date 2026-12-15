@@ -5,7 +5,7 @@ import {
 import { type Ctx, admin, member, route } from './app.ts'
 import { HttpError, model, opt, optNotNull } from './http.ts'
 import {
-  ACCOUNT_SQL, csvResponse, currentAnnouncements, hostAccount, hostJson, hostList, monitored, storedHost,
+  ACCOUNT_SQL, checkShutdownTargets, csvResponse, currentAnnouncements, hostAccount, hostJson, hostList, monitored, storedHost,
 } from './views.ts'
 
 route('GET', '/api/announcements', (ctx) => currentAnnouncements(ctx.con, now()))
@@ -119,11 +119,12 @@ route('PUT', '/api/admin/hosts/{name}', async (ctx) => {
   const me = admin(ctx)
   const { con } = ctx
   const { data: b } = model<HostBody>(ctx.body(), HOST_IN)
-  const old = storedHost(con, ctx.params.name)
-  const name = old.name as string
+  const name = ctx.params.name
   const fields: Record<string, unknown> = { ...hostFields(name, b), monitored: b.monitored ? 1 : 0 }
   delete fields.name
   con.tx(() => {
+    const old = storedHost(con, name)
+    if (fields.address !== old.address) checkShutdownTargets(con, [name])
     con.run(`UPDATE hosts SET ${Object.keys(fields).map((k) => `${k}=?`).join(', ')} WHERE name=?`,
       ...(Object.values(fields) as (string | number | null)[]), name)
     checkHostNames(con)
@@ -139,6 +140,7 @@ route('DELETE', '/api/admin/hosts/{name}', (ctx) => {
   const name = storedHost(con, ctx.params.name).name as string
   if (data.confirm.trim() !== name) throw new ValueErr(`確認文字不符：請輸入 ${name}`)
   con.tx(() => {
+    checkShutdownTargets(con, [name])
     // Managed accounts must be revoked (desired locked) and locked or gone on the host, or deleted; their rows go too.
     const busy = con.all(`SELECT username FROM accounts WHERE host=? AND managed=1
                           AND NOT (desired='locked' AND (exists_on_host=0 OR observed_locked=1))

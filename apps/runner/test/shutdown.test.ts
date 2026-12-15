@@ -3,7 +3,7 @@ import { type DB, allocUid, config, grant, io, localIso } from '@labdeck/core'
 import { outboxIo, sendDue } from '../src/outbox.ts'
 import { scheduled } from '../src/runner.ts'
 import { NOTIFIED, fresh, localIsoOf, offline, person, prometheus, row, val, vec } from '../../../packages/core/test/helpers.ts'
-import { err, get, login, ok, post } from '../../web/test/client.ts'
+import { call, err, get, login, ok, post, put } from '../../web/test/client.ts'
 
 // Scheduled shutdowns (api.md 排程關機): the API, the unified notification (one channel post, one email each), its delivery.
 
@@ -89,6 +89,40 @@ test('preview: who is on the hosts, whom the notice reaches', async () => {
   err(await get('/api/admin/shutdowns/preview'), 400)
 })
 
+test('a shutdown keeps its target until cancelled or finished', async () => {
+  const con = fresh()
+  login(person(con, 'boss', { role: 'admin' }))
+  metrics()
+  const url = '/api/admin/hosts/gpu01'
+  const edit = { address: '192.0.2.222', group: 'lab' }
+  const plan = { hosts: ['gpu01'], at: 'now' }
+  const s = ok(await post('/api/admin/shutdowns', plan))
+  ok(await put(url, { ...edit, address: '192.0.2.11', notes: 'maintenance' }))
+  err(await put(url, edit), 409, 'gpu01')
+  err(await call('DELETE', url, { confirm: 'gpu01' }), 409, 'gpu01')
+  ok(await post(`/api/admin/shutdowns/${s.id}/cancel`))
+  ok(await put(url, edit))
+  const next = ok(await post('/api/admin/shutdowns', plan))
+  con.tx(() => con.run("UPDATE jobs SET status='running' WHERE id=?", next.job_id))
+  err(await post('/api/admin/shutdowns', plan), 409, 'gpu01')
+  err(await call('DELETE', url, { confirm: 'gpu01' }), 409, 'gpu01')
+  con.tx(() => con.run("UPDATE jobs SET status='ok' WHERE id=?", next.job_id))
+  ok(await call('DELETE', url, { confirm: 'gpu01' }))
+})
+
+test('reject a changed target while waiting for live shutdown recipients', async () => {
+  const con = fresh()
+  login(person(con, 'boss', { role: 'admin' }))
+  metrics()
+  const fetch = io.fetch
+  io.fetch = async (url, init) => {
+    con.run("UPDATE hosts SET address='192.0.2.222' WHERE name='gpu01'")
+    return fetch(url, init)
+  }
+  err(await post('/api/admin/shutdowns', { hosts: ['gpu01'], at: 'now' }), 409, '清冊已變更')
+  expect(val(con, "SELECT COUNT(*) FROM jobs WHERE kind='shutdown'")).toBe(0)
+})
+
 test('schedule, notify once, list, announce, cancel', async () => {
   const con = fresh()
   const p = people(con)
@@ -143,7 +177,7 @@ test('schedule, notify once, list, announce, cancel', async () => {
   // one pending shutdown per host
   err(await post('/api/admin/shutdowns', { hosts: ['gpu03', 'gpu02'], at: 'now' }), 409, 'gpu02')
   const other = ok(await post('/api/admin/shutdowns', { hosts: ['gpu03'], at: localIsoOf(at(1)).slice(0, 16) }))
-  err(await post('/api/admin/shutdowns', { hosts: ['gpu03'], at: 'now' }), 409, '已有尚未執行的排程關機：gpu03')
+  err(await post('/api/admin/shutdowns', { hosts: ['gpu03'], at: 'now' }), 409, '已有排程關機尚未完成：gpu03')
 
   // announced like a maintenance window, with its shutdown
   const listed = ok(await get('/api/announcements')).find((x: any) => x.id === s.id)

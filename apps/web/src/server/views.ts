@@ -1,5 +1,5 @@
 import {
-  type DB, KEY_TYPES, type Row, STATUS, ValueErr, config, describeJob, failureSummary, hostStatus, inventory, iso, notifications as nt,
+  type DB, KEY_TYPES, type Row, STATUS, Conflict, ValueErr, config, describeJob, failureSummary, hostStatus, inventory, iso, notifications as nt,
   PromError, pyRound,
 } from '@labdeck/core'
 import { HttpError } from './http.ts'
@@ -17,6 +17,13 @@ export function userJson(p: Row) {
 export const ANN_SQL = `SELECT a.*, j.id AS sd_job, j.status AS sd_status, j.run_at AS sd_at FROM announcements a
                         LEFT JOIN jobs j ON j.id = a.shutdown_job_id AND j.kind = 'shutdown'
                          AND json_extract(j.args_json, '$.action') IS NULL`
+
+// The runner resolves names against the live inventory when it starts the job.
+export function checkShutdownTargets(con: DB, hosts: string[]): void {
+  const pending = con.all(`${ANN_SQL} WHERE j.status IN ('queued', 'running') AND a.shutdown_cancelled_at IS NULL`)
+  const busy = pending.flatMap((a) => String(a.hosts).split(',')).filter((h) => hosts.includes(h))
+  if (busy.length) throw new Conflict(`已有排程關機尚未完成：${[...new Set(busy)].join('、')}，請先取消或等待執行完畢`)
+}
 
 const SHUTDOWN_STATUS: Record<string, string> = { queued: 'scheduled', running: 'running', ok: 'done', failed: 'failed', cancelled: 'cancelled' }
 

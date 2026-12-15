@@ -7,7 +7,7 @@ import {
 } from '@labdeck/core'
 import { type Ctx, admin, identity, isMember, member, memberOf, route } from './app.ts'
 import { HttpError, model, opt, optNotNull, pathInt, queryStr } from './http.ts'
-import { ANN_SQL, annJson, knownHosts, shutdownJson } from './views.ts'
+import { ANN_SQL, annJson, checkShutdownTargets, knownHosts, shutdownJson } from './views.ts'
 
 // Announcements (maintenance windows), scheduled shutdowns, the guide (說明中心), the maintenance calendar and its iCal feed.
 
@@ -64,10 +64,11 @@ function getShutdown(con: DB, id: number | bigint): Row {
 }
 
 /** The chosen hosts, existing ones only, deduped, in inventory order. */
-function shutdownHosts(con: DB, names: string[]): string[] {
-  const unknown = names.filter((h) => !inventory(con).has(h))
+function shutdownHosts(inv: ReturnType<typeof inventory>, names: string[]): string[] {
+  const unknown = names.filter((h) => !inv.has(h))
   if (unknown.length) throw new ValueErr(`主機不存在：${unknown.join('、')}`)
-  return knownHosts(con, names)
+  if (!names.length) throw new ValueErr('請選擇主機')
+  return [...inv.keys()].filter((h) => names.includes(h))
 }
 
 type Live = Map<string, { up: boolean | null; users: string[] }>
@@ -91,7 +92,7 @@ const processUsers = (live: Live | null) => Object.fromEntries([...(live ?? [])]
 route('GET', '/api/admin/shutdowns/preview', async (ctx) => {
   admin(ctx)
   const { con } = ctx
-  const hosts = shutdownHosts(con, queryStr(ctx.url, 'hosts').split(',').filter(Boolean))
+  const hosts = shutdownHosts(inventory(con), queryStr(ctx.url, 'hosts').split(',').filter(Boolean))
   const live = await liveUsers(hosts)
   const people = nt.shutdownAffected(con, hosts, processUsers(live))
   return {
@@ -131,7 +132,8 @@ route('POST', '/api/admin/shutdowns', async (ctx) => {
   const me = admin(ctx)
   const { con } = ctx
   const { data: b } = model<{ hosts: string[]; at: string; note: string | null }>(ctx.body(), { hosts: 'str[]', at: 'str', note: opt('str') })
-  const hosts = shutdownHosts(con, b.hosts)
+  const inv = inventory(con)
+  const hosts = shutdownHosts(inv, b.hosts)
   const at = b.at === 'now' ? now() : parseDatetime(b.at)
   const t = parseIso(at).getTime()
   if (t < Date.now() - 60_000) throw new ValueErr('關機時間已過，請重新選擇')
@@ -139,9 +141,9 @@ route('POST', '/api/admin/shutdowns', async (ctx) => {
   const note = cut((b.note ?? '').replaceAll('\r\n', '\n').trim(), 2000)
   const live = await liveUsers(hosts)
   const aid = con.tx(() => {
-    const busy = con.all(`${ANN_SQL} WHERE j.status = 'queued' AND a.shutdown_cancelled_at IS NULL`)
-      .flatMap((a) => String(a.hosts).split(',')).filter((h) => hosts.includes(h))
-    if (busy.length) throw new Conflict(`已有尚未執行的排程關機：${[...new Set(busy)].join('、')}`)
+    const current = inventory(con)
+    if (hosts.some((h) => current.get(h)?.ip !== inv.get(h)?.ip)) throw new Conflict('主機清冊已變更，請重新選擇主機')
+    checkShutdownTargets(con, hosts)
     const job = enqueue(con, me.username, 'shutdown', { target_hosts: hosts.join(',') }, at)
     // reminded_at: no maintenance reminder 24 h before (the shutdown has its own notification)
     const id = con.run(
