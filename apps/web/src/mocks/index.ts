@@ -54,6 +54,8 @@ const GUIDE_VALUES: Record<string, string> = { site_name: 'LabDeck', oauth_name:
 
 const ok = (body: unknown): Result => ({ status: 200, body })
 const err = (status: number, error: string): Result => ({ status, body: { error } })
+const monitoring = new Map<string, [number, number]>()
+const syncPeople = new Map<number, number>()
 let nextJob = Math.max(...d.jobs.map((j) => j.id)) + 1
 function newJob(kind: string, target: string[], extra: Partial<JobDetail> = {}): number {
   const id = nextJob++
@@ -249,6 +251,13 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     notify.email = { ...notify.email, address: notify.email.pending, pending: null }
     return ok(notify)
   }
+  if (p === '/api/admin/monitoring-starts') {
+    return ok([...monitoring].map(([host, [agents, collect]]) => ({
+      host, agents, collect,
+      install_status: d.jobs.find(j => j.id === agents)?.status,
+      collect_status: d.jobs.find(j => j.id === collect)?.status,
+    })))
+  }
   if (p === '/api/me/host-requests') {
     const u = me()
     if (method === 'POST') {
@@ -260,7 +269,7 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
       d.requests.unshift(req)
       return ok(req)
     }
-    const mine = d.requests.filter((x) => x.kind === 'hosts' && x.person_id === u.id)
+    const mine = d.requests.filter((x) => x.person_id === u.id)
     return ok({ requests: mine, can_request: !mine.some((x) => x.status === 'pending') })
   }
   if (p === '/api/me/usage') {
@@ -323,7 +332,13 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     const name = decodeURIComponent(m[1])
     const h = d.hosts.find((x) => x.name === name)
     if (!h) return err(404, '找不到主機')
-    if (m[2] === 'start-monitoring') return ok({ jobs: [newJob('agents', [name]), newJob('collect', [name])] })
+    if (m[2] === 'start-monitoring') {
+      const current = monitoring.get(name)
+      if (current && d.jobs.some(j => current.includes(j.id) && j.status === 'queued')) return ok({ jobs: current })
+      const jobs: [number, number] = [newJob('agents', [name]), newJob('collect', [name])]
+      monitoring.set(name, jobs)
+      return ok({ jobs })
+    }
     if (m[2]) return ok({ job_id: newJob(m[2], [name]) })
     if (method === 'PUT') {
       applyHostInput(h, body as unknown as HostInput)
@@ -334,6 +349,7 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
       // backend rule: every managed account revoked (desired locked) and locked or gone on the host
       const busy = d.hostAccounts(name).filter((a) => a.managed && !(a.desired === 'locked' && (!a.exists || a.locked)))
       if (busy.length) return err(409, `此主機仍有未停用的受管帳號：${busy.map((a) => a.username).join('、')}；請先在人員頁取消開通並同步，等主機上已鎖定後再刪除`)
+      monitoring.delete(name)
       d.hosts.splice(d.hosts.indexOf(h), 1)
       return ok({})
     }
@@ -400,7 +416,11 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
       Object.assign(person, { status: 'locked', sso_id: null, removed_at: new Date().toISOString() })
       return ok({ person, jobs })
     }
-    if (m[2] === 'sync') return ok({ job_id: newJob('users', d.myAccounts(person.username).map((a) => a.host)) })
+    if (m[2] === 'sync') {
+      const id = newJob('users', d.myAccounts(person.username).map(a => a.host), { auto_confirm: false, status: 'awaiting' })
+      syncPeople.set(id, person.id)
+      return ok({ job_id: id })
+    }
     if (m[2] === 'grants') return ok({ errors: (body?.hosts as string[]).includes('gpu04') ? [{ host: 'gpu04', error: '主機離線，稍後同步時再套用' }] : [] })
     if (m[2] === 'promote') {
       // api.md: active members only; idempotent; no way back on the web
@@ -418,6 +438,8 @@ function route(method: string, url: URL, body: Record<string, unknown> | undefin
     const accounts = d.myAccounts(person.username)
     return ok({
       person,
+      pending_jobs: d.jobs.filter(j => syncPeople.get(j.id) === person.id && ['awaiting', 'confirmed'].includes(j.status))
+        .map(({ id, status }) => ({ id, status })),
       accounts,
       keys: person.id === 1 ? d.keys : [],
       hosts: d.hosts.map((h) => ({ name: h.name, group: h.group, granted: accounts.some((a) => a.host === h.name && a.desired === 'present'), exists: d.hostAccounts(h.name).some((a) => a.username === person.username) })),

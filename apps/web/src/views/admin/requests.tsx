@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 import { Link } from '@/lib/router'
 import { toast } from 'sonner'
 
-import { AssignHostPicker, PersonPicker } from '@/components/assign-hosts'
+import { AssignHostPicker, PersonPicker, useAssignableHosts } from '@/components/assign-hosts'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Hint, IconButton } from '@/components/hint'
 import { needsText } from '@/components/needs-fields'
@@ -49,23 +49,38 @@ function AssignPanel({ r, onClose }: { r: AccountRequest; onClose: () => void })
     },
   })
   const pickerPerson = r.kind === 'hosts' ? r.person_id : mode === 'link' ? personId : null
+  const picker = useAssignableHosts(pickerPerson)
+  const selected = hosts.map(name => picker.data?.hosts.find(h => h.name === name))
+  const unavailable = selected.some(h => !h || h.granted || h.blocked !== null)
+  const warnings = selected.flatMap(h => {
+    if (!h || !r.gpus) return []
+    const issues: string[] = []
+    if (h.gpu_count === null) issues.push('GPU 張數未知')
+    else if (h.gpu_count < r.gpus) issues.push(`只有 ${h.gpu_count} 張 GPU`)
+    else if (h.gpus_free !== null && h.gpus_free < r.gpus) issues.push(`目前只有 ${h.gpus_free} 張空閒`)
+    if (r.min_vram_gb && h.gpu_count !== 0) {
+      if (h.gpu_vram_gb === null) issues.push('顯存未知')
+      else if (h.gpu_vram_gb < r.min_vram_gb) issues.push(`每張最多 ${h.gpu_vram_gb} GB`)
+    }
+    return issues.length ? [`${h.name}：${issues.join('、')}`] : []
+  })
   const ready = registration
     ? mode === 'create' ? !badName && hosts.length > 0 : personId !== null
     : hosts.length > 0
-  const submit = () => {
-    const body: AssignInput = { hosts }
-    if (registration) {
-      Object.assign(body, mode === 'create' ? { username } : { person_id: personId })
-    }
-    m.mutate(body)
-  }
+  const body: AssignInput = { hosts }
+  if (registration) Object.assign(body, mode === 'create' ? { username } : { person_id: personId })
   const label = !registration ? '指派主機' : mode === 'create' ? '建立帳號並指派' : hosts.length ? '連結並指派' : '連結帳號'
+  const action = (
+    <Button disabled={!ready || unavailable || m.isPending} onClick={warnings.length ? undefined : () => m.mutate(body)}>
+      <UserCheck /> {m.isPending ? '處理中…' : label}
+    </Button>
+  )
   return (
     <div className="mt-4 grid gap-5 border-t pt-4" data-testid={`assign-panel-${r.id}`}>
       {registration && (
         <fieldset className="grid gap-3">
           <legend className="mb-2 text-sm font-medium">1. 帳號</legend>
-          <RadioGroup value={mode} onValueChange={(v) => setMode(v as typeof mode)} className="grid gap-2 sm:grid-cols-2">
+          <RadioGroup value={mode} onValueChange={(v) => { setMode(v as typeof mode); setHosts([]) }} className="grid gap-2 sm:grid-cols-2">
             {([
               ['create', '建立新帳號', '分配全實驗室 UID，帳號名稱預設為希望的名稱'],
               ['link', '連結既有帳號', `已有主機帳號的舊成員：把這個 ${a.oauthName} 身分連到他的人員`],
@@ -107,7 +122,7 @@ function AssignPanel({ r, onClose }: { r: AccountRequest; onClose: () => void })
             ) : (
               <div className="grid content-start gap-1.5">
                 <span className="text-sm font-medium">要連結的人員（尚未連結 {a.oauthName} ID）</span>
-                <PersonPicker filter={noSso} value={personId} onChange={setPersonId} label="搜尋要連結的人員" />
+                <PersonPicker filter={noSso} value={personId} onChange={v => { setPersonId(v); setHosts([]) }} label="搜尋要連結的人員" />
               </div>
             )}
           </div>
@@ -118,12 +133,18 @@ function AssignPanel({ r, onClose }: { r: AccountRequest; onClose: () => void })
           {registration ? '2. ' : ''}主機
           <span className="ml-2 font-normal text-muted-foreground">需求：{needsText(r)}</span>
         </legend>
-        <AssignHostPicker personId={pickerPerson} needs={r} value={hosts} onChange={setHosts} />
+        <AssignHostPicker query={picker} needs={r} value={hosts} onChange={setHosts} />
       </fieldset>
       <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={!ready || m.isPending} onClick={submit}>
-          <UserCheck /> {m.isPending ? '處理中…' : label}
-        </Button>
+        {unavailable && <p role="alert" className="w-full text-sm text-destructive">所選主機已無法指派，請重新選擇。</p>}
+        {!unavailable && warnings.length > 0 ? (
+          <>
+            <p role="status" className="w-full text-sm text-warn-ink">{warnings.join('；')}</p>
+            <ConfirmDialog trigger={action} title="確認主機是否符合需求" confirmLabel="仍要指派"
+              description={`申請需求：${needsText(r)}。 ${warnings.join('；')}。確定要指派給 ${r.name || r.username} 嗎？`}
+              onConfirm={() => m.mutateAsync(body)} />
+          </>
+        ) : action}
         <Button variant="ghost" onClick={onClose}>
           取消
         </Button>

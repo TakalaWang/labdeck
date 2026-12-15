@@ -177,7 +177,8 @@ Markdown 存在 DB（`pages` 表，key `guide`）；沒有存過時用內建預�
 | POST | `/api/admin/hosts/import` | admin | `{csv}`（每行 `name,address,group`，其他欄數為該行錯誤）→ `{added: [name], skipped: [{name, reason}], errors: [{line, error}]}`（有任何 error 則全部不匯入） |
 | PUT | `/api/admin/hosts/{name}` | admin | 同新增欄位（不含 name）+ `monitored` → `Host`；排程關機等待或執行中變更位址回 `409` |
 | DELETE | `/api/admin/hosts/{name}` | admin | `{confirm: "<name>"}` → `{}`；受管帳號須都已取消開通（`desired=locked`）且在主機上已鎖定或不存在，或已刪除（`desired=absent` 且不存在），否則 `409` 並列出帳號；這些帳號列一併刪除。排程關機等待或執行中不得刪除主機（`409`） |
-| POST | `/api/admin/hosts/{name}/start-monitoring` | admin | → `{jobs: [agents 的 job_id, collect 的 job_id]}`；新增主機清單的「已完成，開始監控」：依序排入這台的 `agents`、`collect`（design.md「新增主機流程」） |
+| GET | `/api/admin/monitoring-starts` | admin | → `[{host, agents, collect, install_status, collect_status}]`，每台曾啟動的主機最近一組工作 ID 與即時狀態 |
+| POST | `/api/admin/hosts/{name}/start-monitoring` | admin | → `{jobs: [agents 的 job_id, collect 的 job_id]}`；新增主機清單的「已完成，開始監控」：依序排入這台的 `agents`、`collect`（design.md「新增主機流程」）。同一主機任一工作排隊或執行中，重複呼叫回傳原來的兩個 ID |
 | POST | `/api/admin/hosts/{name}/agents` | admin | → `{job_id}`（安裝／更新監控，⋯ 選單與「修復」用） |
 | POST | `/api/admin/hosts/{name}/collect` | admin | → `{job_id}` |
 | POST | `/api/admin/hosts/{name}/accounts/{username}/lock` | admin | → `{job_id}`；**鎖定這台主機上的帳號**（已認領的受管帳號）：`desired='locked'`、排入只含這一筆的 users job，**一律先預覽、由網管確認**；不刪除任何東西，之後可用人員頁「停用／恢復主機帳號」恢復。保留帳號（`root`、bot、`RESERVED_USERS`）與名稱不合法 `400`；沒有這個帳號 `400`；沒有人認領的帳號 `400`（請先認領或改用刪除）；已刪除的 `400`。稽核 `account_lock` |
@@ -354,7 +355,7 @@ Discord 的 redirect URI = `${PUBLIC_URL}/auth/discord/callback`（Caddy 已把 
 | GET | `/api/register` | identity | → `{registration: Request \| null（此身分最新一筆登記）, can_register: bool}`（已是人員或有等待中的登記時 `false`） |
 | POST | `/api/register` | identity（尚無人員） | `{name, username, purpose, gpus, min_vram_gb?, until}` → `Request`；已有等待中的登記 `409`、已是人員 `403`；稽核 `register`；通知網管 Discord（`[帳號登記] 姓名（sso_id，email）希望帳號 …，GPU …`） |
 | PUT | `/api/register` | identity（尚無人員） | 同 POST → `Request`；修改等待中的那一筆（沒有則 `404`）；稽核 `register_update` |
-| GET | `/api/me/host-requests` | member | → `{requests: [Request], can_request: bool}`（有等待中的申請時 `false`） |
+| GET | `/api/me/host-requests` | member | → `{requests: [Request], can_request: bool}`（含已連結本人的首次帳號申請與加派紀錄，按 ID 降冪；有等待中的申請時 `false`） |
 | POST | `/api/me/host-requests` | member | `{purpose, gpus, min_vram_gb?, until}` → `Request`（`kind: "hosts"`）；已有等待中 `409`；通知網管 Discord |
 | GET | `/api/admin/requests` | admin | → `[Request]`（待指派在前） |
 | POST | `/api/admin/requests/{id}/assign` | admin | 見下 → `{person_id, jobs: [{host, job_id}]}` |
@@ -387,7 +388,7 @@ Discord 的 redirect URI = `${PUBLIC_URL}/auth/discord/callback`（Caddy 已把 
 （`/api/metrics/gpus`、`/api/metrics/disk/filesystems` 同一組，不另外 SSH 收集）。`data_free_bytes` = 符合 `DATA_MOUNT_GLOB` 的檔案系統可用空間合計。
 `users` = 這台主機已認領的帳號數：受管且連結到人員（`person_id` 不為空）、`desired=present` 且主機上未鎖定（不算沒人認領的舊帳號、已停用或待刪除的帳號）。未監控或 Prometheus 無法連線時即時欄位為 `null`（`metrics_ok: false`）。`granted`：`person_id` 指定的人員已開通這台。
 `blocked`：指派到這台一定會失敗的原因（從未收集到資料，多半是還沒 bootstrap：「尚未收集到資料（可能還沒 bootstrap）」；監控顯示離線：「監控顯示離線」），否則 `null`；
-挑選畫面把它標成「未 bootstrap／無法連線，指派會失敗」、排在最後且不能勾選（API 本身不擋）。
+挑選畫面顯示原因、排在最後且不能勾選。指派時規格不足或無法確認 GPU 張數或顯存，網頁會列出差距並要求再次確認，API 本身不擋。
 
 ## 帳號（admin）
 
@@ -455,7 +456,7 @@ Prometheus 無法連線時不回 `502`：`metrics_ok=false`，需要即時資料
 | 方法 | 路徑 | body → 回應 |
 |---|---|---|
 | GET | `/api/admin/people` | → `[Person]` |
-| GET | `/api/admin/people/{id}` | → `{person: Person, accounts: [同 me.accounts], keys: [同 me.keys], hosts: [{name, group, granted, exists}]}` |
+| GET | `/api/admin/people/{id}` | → `{person: Person, pending_jobs: [{id, status}], accounts: [同 me.accounts], keys: [同 me.keys], hosts: [{name, group, granted, exists}]}`；`pending_jobs` 是包含此人的帳號、需預覽且尚未結束的工作 |
 | PUT | `/api/admin/people/{id}` | `{name, email, sso_id, expires_at, status, role?}` → `Person`；`status: "active"` 同時清除 `removed_at`（誤移除時恢復）；**不能改角色**：`role` 與目前不同一律 `403`（升級用下一列，降級只能用伺服器指令 `labdeck demote-admin`，見 admin-guide.md），相同或省略則忽略；不可鎖定自己（`400`）；稽核 `person_update` |
 | POST | `/api/admin/people/{id}/promote` | → `Person`；把啟用中、未到期的成員設為管理員；已是管理員直接回傳（冪等，不重複稽核與通知）；鎖定或到期 `400`；不存在 `404`；稽核 `person_promote`、通知網管 Discord（`[管理員] <操作者> 將 <帳號>（<姓名>）設為管理員`） |
 | PUT | `/api/admin/people/{id}/grants` | `{hosts: [name]}`（勾選後的完整集合）→ `{errors: [{host, error}]}`；人員頁「停用／恢復主機帳號」：**只能停用或恢復此人已有的受管帳號**（`desired` present ↔ locked），之後按同步（需預覽）；不在其中的主機列入 `errors`（「尚未開通：新主機請用「指派主機」」），新主機只能用 assign |

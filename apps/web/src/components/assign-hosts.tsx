@@ -23,7 +23,7 @@ export function fits(h: AssignHost, n: NeedsLike | null): boolean {
 
 function HostCard({ h, checked, onChange, match }: { h: AssignHost; checked: boolean; onChange: (on: boolean) => void; match: boolean }) {
   const id = useId()
-  const disabled = h.granted || h.blocked !== null
+  const disabled = !checked && (h.granted || h.blocked !== null)
   return (
     <label
       htmlFor={id}
@@ -46,7 +46,7 @@ function HostCard({ h, checked, onChange, match }: { h: AssignHost; checked: boo
           {!h.granted && h.blocked === null && match && <Pill tone="ok">符合需求</Pill>}
         </span>
         {h.blocked !== null && !h.granted && (
-          <span className="text-xs font-medium text-destructive">未 bootstrap／無法連線，指派會失敗</span>
+          <span className="text-xs font-medium text-destructive">{h.blocked}</span>
         )}
         <span className="text-muted-foreground">
           {h.gpu_summary ?? (h.gpu_count === 0 ? '無 GPU' : 'GPU 未知')}
@@ -88,23 +88,27 @@ function HostCard({ h, checked, onChange, match }: { h: AssignHost; checked: boo
  * Host picker for assignments: hardware, idle cards, users and free disk per host (GET /api/admin/assign-hosts).
  * Hosts that fit `needs` come first; ones the person already has can't be picked.
  */
+export function useAssignableHosts(personId: number | null, enabled = true) {
+  return useQuery({
+    queryKey: ['assign-hosts', personId],
+    queryFn: () => api.get<AssignHosts>(`/api/admin/assign-hosts${qs({ person_id: personId })}`),
+    enabled,
+    refetchInterval: 10_000,
+  })
+}
+
 export function AssignHostPicker({
-  personId,
+  query,
   needs,
   value,
   onChange,
 }: {
-  personId: number | null
+  query: ReturnType<typeof useAssignableHosts>
   needs: NeedsLike | null
   value: string[]
   onChange: (hosts: string[]) => void
 }) {
   const [q, setQ] = useState('')
-  const query = useQuery({
-    queryKey: ['assign-hosts', personId],
-    queryFn: () => api.get<AssignHosts>(`/api/admin/assign-hosts${qs({ person_id: personId })}`),
-    staleTime: 30_000,
-  })
   const selected = new Set(value)
   return (
     <QueryState query={query} skeleton={<SkeletonCards count={4} />}>

@@ -146,6 +146,13 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at  TEXT
 );
 
+-- Latest two-step onboarding attempt per host. Job statuses remain the source of truth.
+CREATE TABLE IF NOT EXISTS monitoring_starts (
+  host TEXT PRIMARY KEY REFERENCES hosts(name) ON DELETE CASCADE,
+  agents INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  collect INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id          INTEGER PRIMARY KEY,
   ts          TEXT NOT NULL,

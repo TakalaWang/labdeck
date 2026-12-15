@@ -349,6 +349,11 @@ route('GET', '/api/admin/people/{pid}', (ctx) => {
   const exists = new Set(con.all('SELECT host FROM accounts WHERE exists_on_host=1 AND (person_id=? OR username=?)', p.id, p.username).map((r) => r.host))
   return {
     person: personJson(p), ...accountsAndKeys(con, p.id),
+    pending_jobs: con.all(`SELECT DISTINCT j.id, j.status FROM jobs j
+      JOIN json_each(j.args_json, '$.accounts') h JOIN json_each(h.value) u
+      JOIN accounts a ON a.host=h.key AND a.username=json_extract(u.value,'$.username')
+      WHERE j.kind='users' AND j.auto_confirm=0 AND j.status IN ('queued','running','awaiting','confirmed')
+        AND a.person_id=? ORDER BY j.id DESC`, p.id),
     hosts: con.all('SELECT name, group_name FROM hosts ORDER BY group_name, name')
       .map((r) => ({ name: r.name, group: r.group_name, granted: granted.has(r.name), exists: exists.has(r.name) })),
   }

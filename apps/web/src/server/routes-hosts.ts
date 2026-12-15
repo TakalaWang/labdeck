@@ -157,6 +157,14 @@ route('DELETE', '/api/admin/hosts/{name}', (ctx) => {
   return {}
 })
 
+const STARTS = `SELECT m.*, a.status AS install_status, c.status AS collect_status
+                FROM monitoring_starts m JOIN jobs a ON a.id=m.agents JOIN jobs c ON c.id=m.collect`
+
+route('GET', '/api/admin/monitoring-starts', (ctx) => {
+  admin(ctx)
+  return ctx.con.all(STARTS)
+})
+
 const HOST_JOBS: Record<string, string> = { agents: 'agents', collect: 'collect' }
 
 const hostJobArgs = (kind: string, name: string) => ({ target_hosts: name, ...(kind === 'collect' ? { collect_dir: config.collectDir } : {}) })
@@ -171,7 +179,14 @@ route('POST', '/api/admin/hosts/{name}/{action}', (ctx: Ctx) => {
   if (action !== 'start-monitoring' && !Object.hasOwn(HOST_JOBS, action)) throw new HttpError(404, '找不到')
   const name = storedHost(ctx.con, ctx.params.name).name as string
   if (action === 'start-monitoring') {
-    return { jobs: ctx.con.tx(() => ['agents', 'collect'].map((kind) => enqueue(ctx.con, me.username, kind, hostJobArgs(kind, name)))) }
+    const { con } = ctx
+    return con.tx(() => {
+      const active = con.get(`${STARTS} WHERE m.host=? AND (a.status IN ('queued','running') OR c.status IN ('queued','running'))`, name)
+      if (active) return { jobs: [active.agents, active.collect] }
+      const jobs = ['agents', 'collect'].map(kind => enqueue(con, me.username, kind, hostJobArgs(kind, name)))
+      con.run('INSERT OR REPLACE INTO monitoring_starts(host, agents, collect) VALUES (?,?,?)', name, jobs[0], jobs[1])
+      return { jobs }
+    })
   }
   const kind = HOST_JOBS[action]
   return { job_id: ctx.con.tx(() => enqueue(ctx.con, me.username, kind, hostJobArgs(kind, name))) }

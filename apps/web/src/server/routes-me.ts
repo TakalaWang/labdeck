@@ -259,7 +259,7 @@ route('PUT', '/api/register', (ctx) => {
 
 route('GET', '/api/me/host-requests', (ctx) => {
   const me = member(ctx)
-  const reqs = ctx.con.all("SELECT * FROM requests WHERE person_id=? AND kind='hosts' ORDER BY id DESC", me.id)
+  const reqs = ctx.con.all("SELECT * FROM requests WHERE person_id=? ORDER BY id DESC", me.id)
   return { requests: reqs.map((r) => requestJson(ctx.con, r)), can_request: reqs.every((r) => r.status !== 'pending') }
 })
 

@@ -5,12 +5,13 @@ import { Link, useParams } from '@/lib/router'
 import { toast } from 'sonner'
 
 import { RemoveAccountMenu } from '@/components/account-admin'
-import { AssignHostPicker } from '@/components/assign-hosts'
+import { AssignHostPicker, useAssignableHosts } from '@/components/assign-hosts'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { IconButton, StatusMark } from '@/components/hint'
 import { PageHeader, Section, TableWrap } from '@/components/page'
 import { RemovePersonDialog } from '@/components/remove-person'
 import { QueryState, SkeletonRows } from '@/components/states'
+import { JobStatusBadge } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -172,7 +173,10 @@ function Grants({ d }: { d: PersonDetail }) {
   })
   const sync = useMutation({
     mutationFn: () => api.post<JobIdMaybe>(`/api/admin/people/${d.person.id}/sync`),
-    onSuccess: (r) => jobToast(`同步 ${d.person.username}`, r.job_id),
+    onSuccess: (r) => {
+      jobToast(`同步 ${d.person.username}`, r.job_id)
+      return qc.invalidateQueries({ queryKey: ['person', String(d.person.id)] })
+    },
   })
   const errFor = new Map(errors.map((e) => [e.host, e.error]))
   const group = new Map(d.hosts.map((h) => [h.name, h.group]))
@@ -252,10 +256,19 @@ function Grants({ d }: { d: PersonDetail }) {
         <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? '更新中…' : '更新'}
         </Button>
-        <Button variant="outline" disabled={sync.isPending} onClick={() => sync.mutate()}>
+        <Button variant="outline" disabled={dirty || sync.isPending || save.isPending} onClick={() => sync.mutate()}>
           <RefreshCw className={cn(sync.isPending && 'animate-spin')} /> 同步
         </Button>
+        {!dirty && !d.pending_jobs.length && rows.some(a => a.exists && a.locked === (a.desired === 'present')) && (
+          <span className="text-sm text-warn-ink">主機狀態與設定不同，請同步並確認預覽。</span>
+        )}
       </div>
+      {d.pending_jobs.map(job => (
+        <div key={job.id} className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3 text-sm">
+          帳號工作 #{job.id} <JobStatusBadge status={job.status} />
+          <Button size="sm" asChild><Link to={`/admin/jobs/${job.id}`}>{job.status === 'awaiting' ? '檢查預覽並確認' : '查看工作'}</Link></Button>
+        </div>
+      ))}
     </>
   )
 }
@@ -264,6 +277,7 @@ function Grants({ d }: { d: PersonDetail }) {
 function QuickAssign({ d }: { d: PersonDetail }) {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
+  const picker = useAssignableHosts(d.person.id, open)
   const [hosts, setHosts] = useState<string[]>([])
   const m = useMutation({
     mutationFn: () => api.post<AssignResult>(`/api/admin/people/${d.person.id}/assign`, { hosts }),
@@ -284,9 +298,9 @@ function QuickAssign({ d }: { d: PersonDetail }) {
   }
   return (
     <div className="grid gap-3">
-      <AssignHostPicker personId={d.person.id} needs={null} value={hosts} onChange={setHosts} />
+      <AssignHostPicker query={picker} needs={null} value={hosts} onChange={setHosts} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!hosts.length || m.isPending} onClick={() => m.mutate()}>
+        <Button disabled={!hosts.length || m.isPending || hosts.some(name => !picker.data?.hosts.some(h => h.name === name && !h.blocked && !h.granted))} onClick={() => m.mutate()}>
           <UserPlus /> {m.isPending ? '處理中…' : `指派 ${hosts.length} 台`}
         </Button>
         <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -300,7 +314,10 @@ function QuickAssign({ d }: { d: PersonDetail }) {
 export default function AdminPerson() {
   const { id = '' } = useParams()
   const a = useAccess()
-  const q = useQuery({ queryKey: ['person', id], queryFn: () => api.get<PersonDetail>(`/api/admin/people/${encodeURIComponent(id)}`) })
+  const q = useQuery({ queryKey: ['person', id], queryFn: () => api.get<PersonDetail>(`/api/admin/people/${encodeURIComponent(id)}`),
+    refetchInterval: ({ state }) => state.data?.pending_jobs.length ? 3000 : false,
+    refetchOnMount: 'always',
+  })
   return (
     <QueryState query={q} skeleton={<SkeletonRows rows={10} />}>
       {(d) => (
@@ -415,7 +432,7 @@ export default function AdminPerson() {
                         <TableCell className="font-mono">{ac.username}</TableCell>
                         <TableCell className="num text-right">{ac.uid ?? '—'}</TableCell>
                         <TableCell>{DESIRED_LABEL[ac.desired]}</TableCell>
-                        <TableCell>{fmtDate(ac.expires)}</TableCell>
+                        <TableCell>{ac.locked ? '已停用' : fmtDate(ac.expires)}</TableCell>
                         <TableCell title={fmtDateTime(ac.last_active)}>{fmtRelative(ac.last_active)}</TableCell>
                         <TableCell className="text-right">
                           {ac.desired !== 'absent' && (

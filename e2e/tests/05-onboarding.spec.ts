@@ -76,13 +76,26 @@ test('carol asks for more hosts (needs only); assigning gpu01 applies only her a
   await expect(carol.getByTestId('host-request-pending')).toBeVisible();
 
   await admin.goto('/admin/requests');
-  const item = admin.getByRole('listitem').filter({ has: admin.locator('[data-kind="hosts"]') }).filter({ hasText: 'carol' });
+  const item = admin.getByRole('listitem').filter({ has: admin.locator('[data-kind="hosts"]') }).filter({ hasText: 'carol' }).filter({ has: admin.getByRole('button', { name: '退回' }) });
+  await item.getByRole('button', { name: '退回' }).click();
+  const dialog = admin.getByRole('alertdialog');
+  await dialog.getByRole('textbox').fill('請補充顯存需求');
+  await dialog.getByRole('button', { name: '退回' }).click();
+  await carol.getByRole('button', { name: '修改後重送' }).click();
+  await expect(form).toContainText('請補充顯存需求');
+  await expect(form.getByLabel('用途')).toHaveValue('e2e: back on gpu01');
+  await expect(form.getByLabel('預計使用到')).toHaveValue('2099-01-01');
+  await form.getByLabel(/每張最低顯存/).fill('12');
+  await form.getByRole('button', { name: '送出申請' }).click();
+  await expect(carol.getByTestId('host-request-pending')).toBeVisible();
+  await admin.reload();
   await item.getByRole('button', { name: /指派/ }).click();
   await item.getByTestId('assign-host-gpu01').getByRole('checkbox').check();
   await item.getByRole('button', { name: '指派主機' }).click();
+  await admin.getByRole('alertdialog').getByRole('button', { name: '仍要指派' }).click();
   await expect(admin.getByText(/已指派 gpu01/).first()).toBeVisible();
   const reqs: any[] = await api(admin.request, 'GET', '/api/admin/requests');
-  const req = reqs.find((r) => r.kind === 'hosts' && r.username === 'carol');
+  const req = reqs.find((r) => r.kind === 'hosts' && r.username === 'carol' && r.status === 'approved');
   const job = await waitForJob(admin.request, req.jobs[0].job_id);
   expect(job.status, job.output ?? '').toBe('ok');
   expect(job.check_output).toBeNull(); // never previewed

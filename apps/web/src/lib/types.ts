@@ -591,6 +591,7 @@ export interface RemovePersonResult {
 }
 
 export interface PersonDetail {
+  pending_jobs: Pick<Job, 'id' | 'status'>[]
   person: Person
   accounts: MyAccount[]
   keys: SshKey[]

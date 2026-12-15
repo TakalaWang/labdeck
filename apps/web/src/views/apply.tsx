@@ -1,18 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheck, Hourglass, LifeBuoy, Link2, Megaphone, Pencil, Undo2 } from 'lucide-react'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link } from '@/lib/router'
 import { toast } from 'sonner'
 
 import { IconButton, StatusMark } from '@/components/hint'
 import { NeedsFields, draftOf, emptyNeeds, needsOf, needsText, type NeedsDraft } from '@/components/needs-fields'
 import { Facts, PageHeader, Section } from '@/components/page'
-import { EmptyState, QueryState, SkeletonRows } from '@/components/states'
+import { QueryState, SkeletonRows } from '@/components/states'
 import { Pill } from '@/components/status'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { api } from '@/lib/api'
+import { api, getSession } from '@/lib/api'
 import { fmtDate, fmtDateTime } from '@/lib/format'
 import { USERNAME_RE, requestStatus } from '@/lib/labels'
 import { useAccess } from '@/lib/session'
@@ -148,14 +148,36 @@ function RequestState({ r }: { r: AccountRequest }) {
 }
 
 /** A member asking for (more) hosts: needs only, one pending at a time; an admin picks the hosts on 待指派. */
+function latestStates(r: AccountRequest) {
+  // Retries append another job for the same host.
+  return [...new Map(r.jobs.map(j => [j.host, j.status])).values()]
+}
+
+function assignmentPending(r: AccountRequest) {
+  return latestStates(r).some(status => ['queued', 'confirmed', 'running', 'awaiting'].includes(status))
+}
+
+function requestProgress(r: AccountRequest) {
+  if (assignmentPending(r)) return '帳號建立中'
+  if (latestStates(r).some(status => status !== 'ok')) return '開通未完成，請聯絡助教'
+  return r.jobs.length ? '已開通' : requestStatus(r).label
+}
+
 function MemberApply() {
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: ['me', 'host-requests'], queryFn: () => api.get<HostRequestPage>('/api/me/host-requests') })
+  const q = useQuery({
+    queryKey: ['me', 'host-requests'],
+    queryFn: () => api.get<HostRequestPage>('/api/me/host-requests'),
+    refetchInterval: ({ state }) => state.data?.requests.some(r => r.status === 'pending' || assignmentPending(r)) ? 5000 : false,
+  })
+  const form = useRef<HTMLFormElement>(null)
+  const [retry, setRetry] = useState<AccountRequest | null>(null)
   const [needs, setNeeds] = useState<NeedsDraft>(emptyNeeds)
   const m = useMutation({
     mutationFn: (body: Needs) => api.post<AccountRequest>('/api/me/host-requests', body),
     onSuccess: () => {
       toast.success('已送出申請。助教指派後會通知你，也可以隨時回到這裡查看')
+      setRetry(null)
       setNeeds(emptyNeeds)
       void qc.invalidateQueries({ queryKey: ['me', 'host-requests'] })
     },
@@ -168,8 +190,18 @@ function MemberApply() {
     <QueryState query={q} skeleton={<SkeletonRows rows={4} />}>
       {(d) => (
         <div className="grid gap-8">
+          {d.requests.filter(r => r.kind === 'account').map(r => (
+            <section key={r.id} className="grid max-w-3xl gap-2 rounded-xl border bg-card p-4" aria-label="首次帳號申請" aria-live="polite">
+              <h2 className="font-semibold">首次帳號申請 · {requestProgress(r)}</h2>
+              <p className="text-sm">{fmtDate(r.created_at)} · {needsText(r)} · {r.purpose}</p>
+              {r.hosts.length > 0 && <p className="text-sm">指派主機：{r.hosts.join('、')}</p>}
+              <Button asChild className="w-fit" size="sm"><Link to="/me">前往我的帳號</Link></Button>
+            </section>
+          ))}
           {d.can_request ? (
-            <form onSubmit={submit} className="grid max-w-3xl gap-4 rounded-xl border bg-card p-4 sm:p-5" aria-label="申請使用主機" data-testid="host-request-form">
+            <form ref={form} onSubmit={submit} className="grid max-w-3xl scroll-mt-20 gap-4 rounded-xl border bg-card p-4 sm:p-5" aria-label="申請使用主機" data-testid="host-request-form">
+              <h2 className="font-semibold">{retry ? '修改後重送' : '申請更多主機'}</h2>
+              {retry && <p className="text-sm text-destructive">退回原因：{retry.reject_reason || '未填寫'}</p>}
               <NeedsFields value={needs} onChange={setNeeds} />
               <div>
                 <Button type="submit" disabled={m.isPending}>
@@ -183,12 +215,10 @@ function MemberApply() {
               你的申請正在等待助教指派，指派後會通知你。
             </p>
           )}
-          <Section title="我的申請" className="mt-0">
-            {d.requests.length === 0 ? (
-              <EmptyState title="還沒有申請紀錄" className="py-6" />
-            ) : (
+          {d.requests.some(r => r.kind === 'hosts') && (
+            <Section title="加派紀錄" className="mt-0">
               <ul className="grid max-w-3xl gap-2" data-testid="my-requests">
-                {d.requests.map((r) => (
+                {d.requests.filter(r => r.kind === 'hosts').map((r) => (
                   <li key={r.id} className="flex items-start gap-3 rounded-lg border bg-card px-4 py-3">
                     <span className="mt-0.5">
                       <RequestState r={r} />
@@ -216,12 +246,23 @@ function MemberApply() {
                         </p>
                       )}
                       {r.reject_reason && <p className="mt-1.5 text-sm text-destructive">退回原因：{r.reject_reason}</p>}
+                      <p className="mt-1 text-sm">{requestProgress(r)}</p>
+                      {d.can_request && r.status === 'rejected' && (
+                        <Button className="mt-2" size="sm" variant="outline" onClick={() => {
+                          const draft = draftOf(r)
+                          if (draft.until < fmtDate(new Date().toISOString())) draft.until = ''
+                          setNeeds(draft)
+                          setRetry(r)
+                          form.current?.scrollIntoView({ block: 'start' })
+                          form.current?.querySelector('textarea')?.focus({ preventScroll: true })
+                        }}>修改後重送</Button>
+                      )}
                     </div>
                   </li>
                 ))}
               </ul>
-            )}
-          </Section>
+            </Section>
+          )}
         </div>
       )}
     </QueryState>
@@ -231,7 +272,14 @@ function MemberApply() {
 /** An SSO identity without a lab account: register (姓名, 希望的帳號名稱, needs), then wait, or fix a sent-back one. */
 function RegisterFlow() {
   const [editing, setEditing] = useState(false)
-  const q = useQuery({ queryKey: ['register'], queryFn: () => api.get<RegisterPage>('/api/register') })
+  const q = useQuery({
+    queryKey: ['register'], queryFn: () => api.get<RegisterPage>('/api/register'),
+    refetchInterval: ({ state }) => state.data?.registration?.status === 'pending' ? 5000 : false,
+  })
+  useQuery({
+    queryKey: ['session'], queryFn: getSession,
+    enabled: q.data?.registration?.status === 'approved', staleTime: 0, refetchInterval: 5000,
+  })
   return (
     <QueryState query={q} skeleton={<SkeletonRows rows={6} />}>
       {(d) => {
@@ -239,6 +287,7 @@ function RegisterFlow() {
         if (r?.status === 'pending') {
           return editing ? <RegisterForm current={r} onDone={() => setEditing(false)} /> : <Waiting r={r} onEdit={() => setEditing(true)} />
         }
+        if (r?.status === 'approved') return <p>已指派，正在更新帳號資訊…</p>
         if (!d.can_register) return <p className="text-sm text-muted-foreground">目前無法申請，請聯絡助教。</p>
         return (
           <div className="grid gap-4">

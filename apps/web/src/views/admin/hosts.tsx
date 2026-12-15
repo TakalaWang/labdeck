@@ -9,7 +9,7 @@ import { HealthIndicator } from '@/components/health'
 import { IconButton, StatusMark } from '@/components/hint'
 import { HostActionsMenu } from '@/components/host-actions'
 import { HostForm } from '@/components/host-form'
-import { MonitoringChecklist } from '@/components/monitoring-checklist'
+import { MonitoringChecklist, type Start, monitoringComplete, startLabel, useMonitoringStarts } from '@/components/monitoring-checklist'
 import { PageHeader, Section, TableWrap } from '@/components/page'
 import { ShutdownDialog } from '@/components/shutdown-dialog'
 import { EmptyState, QueryState, SkeletonRows } from '@/components/states'
@@ -182,19 +182,19 @@ function AddHostDialog() {
 }
 
 /** Monitoring at a glance: 監控中 / 修復 (re-run the agents) / ▶ 開始監控 (the checklist). */
-function MonitoringCell({ h, checks }: { h: Host; checks: HealthCheck[] | undefined }) {
+function MonitoringCell({ h, checks, start }: { start?: Start; h: Host; checks: HealthCheck[] | undefined }) {
   const jobToast = useJobToast()
   const [open, setOpen] = useState(false)
   const repair = useMutation({
     mutationFn: () => api.post<JobRef>(`/api/admin/hosts/${encodeURIComponent(h.name)}/agents`),
     onSuccess: (r) => jobToast(`修復 ${h.name} 的監控`, r.job_id),
   })
-  if (!h.monitored) {
+  if (!h.monitored || (start && !monitoringComplete(start))) {
     return (
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
           <Button size="xs" variant="outline" data-testid={`start-${h.name}`}>
-            <Play /> 開始監控
+            <Play /> {start ? startLabel(start) : '開始監控'}
           </Button>
         </DialogTrigger>
         <DialogContent className="sm:max-w-2xl">
@@ -297,6 +297,7 @@ function Shutdowns() {
 
 /** 主機管理: hosts by zone with their health and monitoring; select hosts (or a zone) to schedule a shutdown. */
 export default function AdminHosts() {
+  const starts = useMonitoringStarts()
   const q = useQuery({ queryKey: ['hosts'], queryFn: () => api.get<Host[]>('/api/hosts'), refetchInterval: 30_000 })
   const health = useQuery({ queryKey: ['health'], queryFn: () => api.get<HealthBoard>('/api/admin/health'), refetchInterval: 60_000 })
   const checksOf = useMemo(() => new Map((health.data?.hosts ?? []).map((h) => [h.host, h.checks])), [health.data])
@@ -422,7 +423,7 @@ export default function AdminHosts() {
                                   {checks ? <HealthIndicator host={h.name} checks={checks} /> : <span className="text-xs text-muted-foreground">—</span>}
                                 </TableCell>
                                 <TableCell>
-                                  <MonitoringCell h={h} checks={checks} />
+                                  <MonitoringCell h={h} checks={checks} start={starts.data?.find(s => s.host === h.name)} />
                                 </TableCell>
                                 <TableCell className="hidden w-28 text-xs text-muted-foreground lg:table-cell" title={fmtDateTime(h.facts_at)}>
                                   {h.facts_at ? fmtRelative(h.facts_at) : '尚未收集'}

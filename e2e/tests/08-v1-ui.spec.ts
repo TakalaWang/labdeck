@@ -79,7 +79,8 @@ test('adding a host is a checklist: bootstrap command, then 「已完成，開�
   await expect(list).toContainText('bootstrap');
   await expect(list.getByRole('button', { name: /複製 bootstrap 指令/ })).toBeVisible();
   await list.getByTestId('start-monitoring').click();
-  await expect(list).toContainText('正在安裝監控並收集資料');
+  await expect(list).toContainText(/等待安裝|正在安裝監控|監控安裝未完成/);
+  await expect(list.getByTestId('start-monitoring')).toHaveCount(0);
   const jobs: any[] = await api(page.request, 'GET', '/api/admin/jobs');
   const mine = jobs.filter((j) => j.target_hosts.includes('gpu97'));
   expect(mine.map((j) => j.kind).sort()).toEqual(['agents', 'collect']);
@@ -102,7 +103,8 @@ test('申請 replaces the request form on 我的帳號; old links point to the n
   await page.locator('[data-sidebar="sidebar"]').getByRole('link', { name: '申請' }).click();
   await expect(page).toHaveURL(/\/apply$/);
   await expect(page.getByTestId('host-request-form').or(page.getByTestId('host-request-pending'))).toBeVisible();
-  await expect(page.getByTestId('my-requests').or(page.getByText('還沒有申請紀錄'))).toBeVisible();
+  await expect(page.getByTestId('my-requests')).toBeVisible();
+  await expect(page.getByRole('region', { name: '首次帳號申請' })).toContainText('gpu01');
   await page.goto('/hosts');
   await expect(page.getByTestId('more-gpus')).toHaveCount(0);
 });

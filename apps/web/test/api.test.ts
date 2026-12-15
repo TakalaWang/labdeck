@@ -106,6 +106,7 @@ test('permission matrix', async () => {
     ['GET', '/api/admin/guide', undefined, [401, 403, 403, 403, 200]],
     ['GET', '/api/admin/jobs', undefined, [401, 403, 403, 403, 200]], // admin
     ['POST', '/api/admin/sync', undefined, [401, 403, 403, 403, 200]],
+    ['GET', '/api/admin/monitoring-starts', undefined, [401, 403, 403, 403, 200]],
     ['GET', '/api/admin/assign-hosts', undefined, [401, 403, 403, 403, 200]],
     ['POST', '/api/admin/requests/999/assign', { hosts: [] }, [401, 403, 403, 403, 404]],
     ['POST', '/api/admin/hosts/gpu01/accounts/x/delete', { remove_home: false }, [401, 403, 403, 403, 400]],
@@ -361,7 +362,7 @@ test('every endpoint and the main flows', async () => {
   err(await post(`/api/admin/people/${mem}/assign`, { hosts: ['gpu02'] }), 409, '請先認領')
   expect(val(con, 'SELECT COUNT(*) FROM jobs')).toBe(jobsBefore)
   const detail = ok(await get(`/api/admin/people/${mem}`))
-  expect(keys(detail)).toEqual(['accounts', 'hosts', 'keys', 'person'])
+  expect(keys(detail)).toEqual(['accounts', 'hosts', 'keys', 'pending_jobs', 'person'])
   expect(keys(detail.person)).toEqual(sorted([...USER_KEYS, 'uid', 'created_at', 'hosts_count', 'removed_at']))
   expect(detail.person.hosts_count).toBe(2)
   expect(detail.hosts).toEqual([{ name: 'gpu01', group: 'gpu', granted: true, exists: true },
@@ -370,6 +371,7 @@ test('every endpoint and the main flows', async () => {
   expect(keys(detail.keys[0])).toEqual(sorted(KEY_KEYS))
   const sync = ok(await post(`/api/admin/people/${mem}/sync`))
   expect(Number.isInteger(sync.job_id)).toBe(true)
+  expect(ok(await get(`/api/admin/people/${mem}`)).pending_jobs).toContainEqual({ id: sync.job_id, status: 'queued' })
   expect(val(con, 'SELECT kind FROM jobs WHERE id=?', sync.job_id)).toBe('users')
   err(await post('/api/admin/people/999/sync'), 404)
   expect(Number.isInteger(ok(await post('/api/admin/sync')).job_id)).toBe(true)
@@ -381,6 +383,10 @@ test('every endpoint and the main flows', async () => {
   }
   // 「已完成，開始監控」: agents then collect for that one host
   const started = ok(await post('/api/admin/hosts/gpu03/start-monitoring')).jobs
+  expect(ok(await post('/api/admin/hosts/gpu03/start-monitoring')).jobs).toEqual(started)
+  expect(ok(await get('/api/admin/monitoring-starts'))).toEqual([{
+    host: 'gpu03', agents: started[0], collect: started[1], install_status: 'queued', collect_status: 'queued',
+  }])
   expect(started.map((id: number) => [val(con, 'SELECT kind FROM jobs WHERE id=?', id), val(con, 'SELECT args_json FROM jobs WHERE id=?', id)]))
     .toEqual([['agents', '{"target_hosts": "gpu03"}'], ['collect', `{"target_hosts": "gpu03", "collect_dir": "${config.collectDir}"}`]])
   err(await post('/api/admin/hosts/gpu03/start'), 404)
@@ -852,7 +858,7 @@ test('assignment: create or link, uniqueness, one scoped job per host', async ()
     const hr = ok(await post('/api/me/host-requests', { purpose: 'more GPUs', gpus: 4, min_vram_gb: 40, until: '2099-01-01' }))
     expect([hr.kind, hr.person_id, hr.username, hr.hosts, hr.gpus]).toEqual(['hosts', alice, 'alice', [], 4])
     err(await post('/api/me/host-requests', { purpose: 'again', gpus: 1, until: '2099-01-01' }), 409, '等待指派')
-    expect(ok(await get('/api/me/host-requests'))).toMatchObject({ can_request: false, requests: [{ id: hr.id }] })
+    expect(ok(await get('/api/me/host-requests'))).toMatchObject({ can_request: false, requests: [{ id: hr.id }, { id: r2, kind: 'account', status: 'approved' }] })
     err(await post('/api/me/host-requests', { purpose: 'x', gpus: 1, until: '2000-01-01' }), 400, '不可早於今天')
     err(await post(`/api/admin/requests/${hr.id}/assign`, { hosts: ['gpu02'] }), 403)
     login(boss)
@@ -1025,4 +1031,21 @@ test('primary users', async () => {
   expect(JSON.parse(val(con, "SELECT detail_json FROM audit WHERE action='primary_import'"))).toEqual({ count: 1 })
   login(alice)
   err(await put('/api/admin/primary-users', { items: [] }), 403)
+})
+
+test('monitoring: wait for both jobs, then retry a failed install with a fresh pair', async () => {
+  const con = fresh()
+  login(person(con, 'boss', { role: 'admin' }))
+  const start = async () => ok(await post('/api/admin/hosts/gpu01/start-monitoring')).jobs
+  const first = await start()
+  con.run("UPDATE jobs SET status='failed' WHERE id=?", first[0])
+  con.run("UPDATE jobs SET status='running' WHERE id=?", first[1])
+  expect(await start()).toEqual(first)
+  con.run("UPDATE jobs SET status='ok' WHERE id=?", first[1])
+  const retry = await start()
+  expect(retry).toHaveLength(2)
+  expect(retry[0]).toBeGreaterThan(first[1])
+  expect(ok(await get('/api/admin/monitoring-starts'))).toEqual([{
+    host: 'gpu01', agents: retry[0], collect: retry[1], install_status: 'queued', collect_status: 'queued',
+  }])
 })

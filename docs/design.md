@@ -343,4 +343,6 @@ users.yaml 語意（playbook 自己強制）：
 2. **複製 bootstrap 指令在監控主機執行**（`HostDetail.bootstrap_command`）：`docker compose run --rm cli ansible-playbook playbooks/bootstrap_bot.yaml -l <name> -u <既有管理帳號> --ask-pass --ask-become-pass -e @/run/secrets/vault.yml -e monitoring_host_ip=<監控主機 IP>`（建立 bot 帳號、寫入 `/data/known_hosts`）。
 3. **按「已完成，開始監控」**（`POST /api/admin/hosts/{name}/start-monitoring`）：依序排入 `agents`（成功後自動列入 Prometheus）與 `collect`。
 
+`monitoring_starts` 依主機保存最後一次啟動的兩個工作 ID，狀態直接讀取 `jobs`。任一工作仍在排隊或執行時，重複啟動會沿用原工作。兩者都成功才顯示完成。
+
 之後監控版本更新時由夜間排程逐台重新安裝（約定 F）；單台的「安裝監控」「收集資料」仍在主機的 ⋯ 選單，健康檢查的「監控」或「連線」為 bad 時主機管理顯示「修復」。

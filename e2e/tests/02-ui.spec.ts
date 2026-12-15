@@ -170,6 +170,8 @@ test('a newcomer registers; the admin creates the account and assigns gpu01 in t
   await dave.goto('/me');
   await expect(dave.getByTestId('registration-status')).toContainText('等待助教指派');
 
+  await dave.goto('/apply');
+  await expect(dave.getByTestId('registration-waiting')).toBeVisible();
   const adminCtx = await browser.newContext();
   const admin = await adminCtx.newPage();
   await login(admin, 'tester');
@@ -181,6 +183,12 @@ test('a newcomer registers; the admin creates the account and assigns gpu01 in t
   await expect(panel.getByLabel('帳號名稱', { exact: true })).toHaveValue('dave');
   await panel.getByTestId('assign-host-gpu01').getByRole('checkbox').check();
   await panel.getByRole('button', { name: '建立帳號並指派' }).click();
+  const warning = admin.getByRole('alertdialog');
+  await expect(warning).toContainText('gpu01：只有 0 張 GPU');
+  await warning.getByRole('button', { name: '取消' }).click();
+  await expect(panel.getByTestId('assign-host-gpu01').getByRole('checkbox')).toBeChecked();
+  await panel.getByRole('button', { name: '建立帳號並指派' }).click();
+  await warning.getByRole('button', { name: '仍要指派' }).click();
   await expect(admin.getByText(/已指派 gpu01/).first()).toBeVisible();
 
   const reqs: any[] = await api(admin.request, 'GET', '/api/admin/requests');
@@ -192,6 +200,11 @@ test('a newcomer registers; the admin creates the account and assigns gpu01 in t
 
   expect(dc('exec', '-T', 'gpu01', 'getent', 'passwd', 'dave')).toMatch(/^dave:x:2\d{4}:/); // a lab-wide UID (tester got one in 01 for gpu99)
 
+  const registration = dave.getByRole('region', { name: '首次帳號申請' });
+  await expect(registration).toContainText('已開通', { timeout: 30_000 });
+  await expect(registration).toContainText('gpu01');
+  await dave.reload();
+  await expect(registration.getByRole('link', { name: '前往我的帳號' })).toBeVisible();
   // home: a prominent banner while the temp password waits on 我的帳號
   await dave.goto('/');
   await expect(dave.getByTestId('home-temp-password')).toContainText('帳號已開通：請到我的帳號查看臨時密碼');

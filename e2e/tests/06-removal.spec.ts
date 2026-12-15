@@ -116,3 +116,20 @@ test('移除某台主機的帳號: carol is locked on gpu01 from the host page (
   await expect(page.locator('#users').getByRole('button', { name: '移除 admin' })).toHaveCount(0);
   await expect(page.locator('#users').getByRole('button', { name: '移除 labbot' })).toHaveCount(0);
 });
+
+test('restore carol: pending preview survives reload and the account is re-enabled', async ({ page }) => {
+  await login(page, 'tester');
+  await page.goto('/admin/people');
+  await page.getByRole('link', { name: 'carol', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'gpu01 的帳號啟用' }).check();
+  await page.getByRole('button', { name: '更新', exact: true }).click();
+  await page.getByRole('button', { name: '同步', exact: true }).click();
+  await expect(page.getByText(/帳號工作 #/)).toBeVisible();
+  await page.reload();
+  const review = page.getByRole('link', { name: '檢查預覽並確認' });
+  await expect(review).toBeVisible({ timeout: 90_000 });
+  await review.click();
+  await expect(page).toHaveURL(/\/admin\/jobs\/\d+$/);
+  await confirmPreview(page, Number(page.url().split('/').pop()));
+  expect(gpu01('chage', '-l', 'carol')).not.toMatch(/Account expires\s*:\s*Jan 02, 1970/);
+});

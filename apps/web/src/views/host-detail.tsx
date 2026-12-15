@@ -25,7 +25,7 @@ import { TimeSeriesChart, type Series } from '@/components/charts'
 import { HealthList } from '@/components/health'
 import { StatusMark } from '@/components/hint'
 import { HostActionsMenu } from '@/components/host-actions'
-import { MonitoringChecklist } from '@/components/monitoring-checklist'
+import { MonitoringChecklist, monitoringComplete, useMonitoringStarts } from '@/components/monitoring-checklist'
 import { Facts, PageHeader, Section, TableWrap } from '@/components/page'
 import { SectionNav, type NavSection } from '@/components/section-nav'
 import AnimatedTabs from '@/components/smoothui/animated-tabs'
@@ -120,7 +120,8 @@ function AdminHealth({ h }: { h: HostDetailT }) {
     mutationFn: () => api.post<JobRef>(`/api/admin/hosts/${encodeURIComponent(h.name)}/agents`),
     onSuccess: (r) => jobToast(`修復 ${h.name} 的監控`, r.job_id),
   })
-  if (!h.monitored) {
+  const start = useMonitoringStarts().data?.find(s => s.host === h.name)
+  if (!h.monitored || (start && !monitoringComplete(start))) {
     return (
       <div className="mt-6 rounded-lg border border-dashed p-4">
         <h3 className="mb-3 font-medium">開始監控</h3>
