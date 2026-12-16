@@ -212,7 +212,7 @@ function AccountSetupBanner() {
     return (
       <div role="alert" className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-crit-soft px-4 py-3 text-sm">
         <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
-        帳號開通失敗，助教已收到通知。詳情見「<Link to="/me" className="font-medium text-primary hover:underline">我的帳號</Link>」。
+        帳號開通失敗，網管已收到通知。詳情見「<Link to="/me" className="font-medium text-primary hover:underline">我的帳號</Link>」。
       </div>
     )
   }
@@ -258,7 +258,7 @@ function MemberHome() {
       {days !== null && days <= 30 && (
         <div role="status" className="mb-4 rounded-lg border border-warn/40 bg-warn-soft px-4 py-3 text-sm text-warn-ink">
           你的實驗室帳號將於 <strong>{a.user?.expires_at}</strong> 到期
-          {days >= 0 ? `（剩 ${days} 天）` : '（已過期）'}，如需延長請聯絡助教。
+          {days >= 0 ? `（剩 ${days} 天）` : '（已過期）'}，如需延長請聯絡網管。
         </div>
       )}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row">
@@ -377,7 +377,7 @@ function HomeBody() {
             <RegistrationStatus
               fallback={
                 <p className="text-sm">
-                  你已用 {a.oauthName} 登入（{a.session?.identity?.sso_id}），但尚未開通實驗室帳號：先到「申請」填寫需求，助教會為你建立帳號並指派主機。
+                  你已用 {a.oauthName} 登入（{a.session?.identity?.sso_id}），但尚未開通實驗室帳號：先到「申請」填寫需求，網管會為你建立帳號並指派主機。
                 </p>
               }
             />

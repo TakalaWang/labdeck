@@ -276,7 +276,7 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 - `temp_password`：runner 為建立帳號產生臨時密碼時先標記為未就緒（`people.temp_password_pending`）；**至少一個建立此人帳號的工作成功後**
   才回傳，之後每次 GET 都回傳同一個，直到本人 `POST /api/me/temp-password/ack`（「我已記下」）把它刪除。每日備份一律不含臨時密碼。
 - `account_setup`：還沒有可顯示的臨時密碼時，要開通但主機上還不存在的帳號的狀態：有工作進行中（或臨時密碼已產生、工作狀態不明）為 `pending`
-  （「帳號建立中，完成後會在這裡顯示臨時密碼」），工作都失敗為 `failed`（「開通失敗，助教已收到通知」）；其餘 `null`。
+  （「帳號建立中，完成後會在這裡顯示臨時密碼」），工作都失敗為 `failed`（「開通失敗，網管已收到通知」）；其餘 `null`。
 
 `GET /api/me/usage`（member）→ `{"gpu_processes": [{"host", "gpu", "pid", "comm", "mem_bytes"}], "cpu_mem": [{"host", "cpu_cores", "mem_bytes", "processes"}], "disk": [{"host", "path", "bytes"}]}`
 （以本人在各主機的帳號名稱過濾；`cpu_mem` 的 `cpu_cores`、`mem_bytes`、`processes` 同 `/api/metrics/hosts/{name}/users` 的 `users[]` 欄位，只列有程序的主機；Prometheus 無法連線 `502`）
@@ -301,7 +301,7 @@ GPU 欄位以同名使用者合併 `lab_gpu_process_memory_bytes`（`gpu_count` 
 `maintenance` 我有受管帳號（`managed`、`desired=present`）的主機：發布維護公告時、維護開始前 24 小時。
 退回的通知不是選項（登記者還沒有這個頁面），一律寄到 SSO 的 email（有設定 SMTP 時）：登記或主機申請被退回時（event `request`，信中附網管填的原因與申請頁 `/apply` 的連結）。
 排程關機的通知也不是選項（event `shutdown`，見「排程關機」）。
-**指派主機不寄任何通知**（不論待指派或快速指派、指派當下或工作完成後；由助教自行告知，網頁上的文字一律是「助教指派後會通知你，也可以隨時回到我的帳號查看」）。
+**指派主機不寄任何通知**（不論待指派或快速指派、指派當下或工作完成後；由網管自行告知，網頁上的文字一律是「網管指派後會通知你，也可以隨時回到我的帳號查看」）。
 帳號 job 失敗時只通知網管頻道（runner 的 `[失敗] 指派 xiaoming @gpu01（#12）：<原因>`），本人在 `/me` 看到「開通失敗」。
 
 送出：網頁與 runner 的排程只把通知寫進 `outbox`（不在 request 裡連外）；runner 另一條執行緒每 5 秒送出到期的列。
@@ -331,7 +331,7 @@ Discord 的 redirect URI = `${PUBLIC_URL}/auth/discord/callback`（Caddy 已把 
 
 ## 登記與待指派
 
-沒有自行認領：SSO 身分只能**登記需求**，帳號一律由網管（助教）在「待指派」建立或連結，主機也由網管挑選。
+沒有自行認領：SSO 身分只能**登記需求**，帳號一律由網管（網管）在「待指派」建立或連結，主機也由網管挑選。
 
 `Request`：
 ```json
@@ -364,7 +364,7 @@ Discord 的 redirect URI = `${PUBLIC_URL}/auth/discord/callback`（Caddy 已把 
 | GET | `/api/admin/assign-hosts?person_id=` | admin | → `AssignHosts`（主機挑選用，見下） |
 
 `POST /api/admin/requests/{id}/assign` `{person_id?, username?, hosts: [name]}`（整個請求一個 transaction，任何錯誤全部不變）：
-**指派不設定也不更動 `people.expires_at`**（建立的新人員沒有到期日；連結時保留原值）；登記的 `until`（預計使用到）只顯示給助教參考，到期日在人員頁設定。
+**指派不設定也不更動 `people.expires_at`**（建立的新人員沒有到期日；連結時保留原值）；登記的 `until`（預計使用到）只顯示給網管參考，到期日在人員頁設定。
 舊版 client 送的 `expires_at` 一律忽略。
 - 登記（`kind: "account"`）：`person_id`（**連結既有帳號**）與 `username`（**建立新帳號**）恰好給一個，否則 `400`。
   - 連結：人員須存在（`404`）、還沒有 `sso_id`（`409`）、未鎖定（`400`）。設定 `sso_id`；`email`、`name` 原本空白才以登記的值補上。`hosts` 可為空（只連結）。稽核 `sso_link`。

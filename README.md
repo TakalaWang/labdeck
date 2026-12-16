@@ -103,7 +103,7 @@ runner 是唯一持有 SSH key 與 vault 的服務，web 只能排入 allowlist 
 
 ## 文件
 
-- [docs/admin-guide.md](docs/admin-guide.md)：助教手冊（新成員開通、連結舊成員、指派／移除主機、公告與維護、畢業生帳號）
+- [docs/admin-guide.md](docs/admin-guide.md)：網管手冊（新成員開通、連結舊成員、指派／移除主機、公告與維護、畢業生帳號）
 - [docs/deploy.md](docs/deploy.md)：部署、新增主機、備份、疑難排解、測試
 - [docs/docker.md](docs/docker.md)：Docker 的正式／開發模式、`./labdeck`、e2e、疑難排解
 - [docs/design.md](docs/design.md)：架構與各部件的介面約定

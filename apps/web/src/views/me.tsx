@@ -68,7 +68,7 @@ function SetupNotice({ state }: { state: 'pending' | 'failed' }) {
   ) : (
     <div role="alert" data-testid="account-setup" data-state="failed" className="mb-6 flex items-start gap-2 rounded-lg border border-destructive/30 bg-crit-soft px-4 py-3 text-sm">
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
-      <span>開通失敗，助教已收到通知，會處理後重新建立。各主機的狀態見下方「主機帳號」。</span>
+      <span>開通失敗，網管已收到通知，會處理後重新建立。各主機的狀態見下方「主機帳號」。</span>
     </div>
   )
 }
@@ -269,7 +269,7 @@ export default function Me() {
           <Section title="我的主機" info="所有主機使用同一個帳號名稱與 UID。第一次登入請用終端機 ssh 並輸入臨時密碼後改密碼。">
             {me.accounts.length === 0 ? (
               <EmptyState title="尚未開通任何主機" className="py-6">
-                到「申請」填寫需求，助教會為你開通主機。
+                到「申請」填寫需求，網管會為你開通主機。
               </EmptyState>
             ) : (
               <TableWrap>

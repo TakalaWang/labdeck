@@ -21,7 +21,7 @@ export function RegistrationStatus({ fallback, className }: { fallback: ReactNod
       <p data-testid="registration-status" data-state="pending" className={cn('flex items-start gap-2 text-sm', className)}>
         <Hourglass className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
         <span>
-          已收到你的申請（{fmtDate(r.created_at)} 送出），等待助教指派。
+          已收到你的申請（{fmtDate(r.created_at)} 送出），等待網管指派。
           <Link to="/apply" className="ml-1 font-medium text-primary hover:underline">
             查看或修改
           </Link>

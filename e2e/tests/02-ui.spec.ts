@@ -165,10 +165,10 @@ test('a newcomer registers; the admin creates the account and assigns gpu01 in t
   // home and member-only pages say the registration was received, not 「先登記需求」
   await dave.goto('/');
   await expect(dave.getByTestId('registration-status')).toHaveAttribute('data-state', 'pending');
-  await expect(dave.getByTestId('registration-status')).toContainText(/已收到你的申請（\d{4}-\d{2}-\d{2} 送出），等待助教指派/);
+  await expect(dave.getByTestId('registration-status')).toContainText(/已收到你的申請（\d{4}-\d{2}-\d{2} 送出），等待網管指派/);
   await expect(dave.getByText('先到「申請」填寫需求')).toHaveCount(0);
   await dave.goto('/me');
-  await expect(dave.getByTestId('registration-status')).toContainText('等待助教指派');
+  await expect(dave.getByTestId('registration-status')).toContainText('等待網管指派');
 
   await dave.goto('/apply');
   await expect(dave.getByTestId('registration-waiting')).toBeVisible();

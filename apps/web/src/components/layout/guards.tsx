@@ -24,14 +24,14 @@ function NotMember({ oauthName, canRequest }: { oauthName: string; canRequest: b
         <>
           <RegistrationStatus
             className="justify-center text-left"
-            fallback={<p>你已用 {oauthName} 登入，但還不是實驗室成員：先到「申請」填寫需求，助教會為你建立帳號並指派主機。</p>}
+            fallback={<p>你已用 {oauthName} 登入，但還不是實驗室成員：先到「申請」填寫需求，網管會為你建立帳號並指派主機。</p>}
           />
           <Button asChild size="sm" className="mt-3">
             <Link to="/apply">申請 / 查看進度</Link>
           </Button>
         </>
       ) : (
-        <p>你已用 {oauthName} 登入，但實驗室帳號已停用或已到期，如有疑問請聯絡助教。</p>
+        <p>你已用 {oauthName} 登入，但實驗室帳號已停用或已到期，如有疑問請聯絡網管。</p>
       )}
     </EmptyState>
   )

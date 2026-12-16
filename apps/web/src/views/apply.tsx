@@ -35,7 +35,7 @@ function RegisterForm({ current, from, onDone }: { current: AccountRequest | nul
   const m = useMutation({
     mutationFn: (body: RegisterInput) => (editing ? api.put<AccountRequest>('/api/register', body) : api.post<AccountRequest>('/api/register', body)),
     onSuccess: () => {
-      toast.success(editing ? '已更新申請內容' : '已送出申請。助教指派後會通知你，也可以隨時回到這裡查看')
+      toast.success(editing ? '已更新申請內容' : '已送出申請。網管指派後會通知你，也可以隨時回到這裡查看')
       void qc.invalidateQueries({ queryKey: ['register'] })
       onDone()
     },
@@ -67,7 +67,7 @@ function RegisterForm({ current, from, onDone }: { current: AccountRequest | nul
             aria-describedby={`${id}-u-hint`}
           />
           <p id={`${id}-u-hint`} className={badName ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-            小寫英文開頭，只含小寫英數字、_、-，最多 32 字。這會是你在所有主機上的 Linux 帳號，助教可能依實際情況調整。
+            小寫英文開頭，只含小寫英數字、_、-，最多 32 字。這會是你在所有主機上的 Linux 帳號，網管可能依實際情況調整。
           </p>
         </div>
       </div>
@@ -95,9 +95,9 @@ function Waiting({ r, onEdit }: { r: AccountRequest; onEdit: () => void }) {
           <Hourglass className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <h2 className="font-semibold">已收到，等待助教指派</h2>
+          <h2 className="font-semibold">已收到，等待網管指派</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            助教指派後會通知你；臨時密碼會顯示在「我的帳號」。等待期間可以先讀說明中心。
+            網管指派後會通知你；臨時密碼會顯示在「我的帳號」。等待期間可以先讀說明中心。
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button asChild size="sm">
@@ -159,7 +159,7 @@ function assignmentPending(r: AccountRequest) {
 
 function requestProgress(r: AccountRequest) {
   if (assignmentPending(r)) return '帳號建立中'
-  if (latestStates(r).some(status => status !== 'ok')) return '開通未完成，請聯絡助教'
+  if (latestStates(r).some(status => status !== 'ok')) return '開通未完成，請聯絡網管'
   return r.jobs.length ? '已開通' : requestStatus(r).label
 }
 
@@ -176,7 +176,7 @@ function MemberApply() {
   const m = useMutation({
     mutationFn: (body: Needs) => api.post<AccountRequest>('/api/me/host-requests', body),
     onSuccess: () => {
-      toast.success('已送出申請。助教指派後會通知你，也可以隨時回到這裡查看')
+      toast.success('已送出申請。網管指派後會通知你，也可以隨時回到這裡查看')
       setRetry(null)
       setNeeds(emptyNeeds)
       void qc.invalidateQueries({ queryKey: ['me', 'host-requests'] })
@@ -212,7 +212,7 @@ function MemberApply() {
           ) : (
             <p data-testid="host-request-pending" className="flex max-w-3xl items-center gap-2 rounded-lg border bg-accent/40 px-4 py-3 text-sm">
               <Hourglass className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              你的申請正在等待助教指派，指派後會通知你。
+              你的申請正在等待網管指派，指派後會通知你。
             </p>
           )}
           {d.requests.some(r => r.kind === 'hosts') && (
@@ -288,7 +288,7 @@ function RegisterFlow() {
           return editing ? <RegisterForm current={r} onDone={() => setEditing(false)} /> : <Waiting r={r} onEdit={() => setEditing(true)} />
         }
         if (r?.status === 'approved') return <p>已指派，正在更新帳號資訊…</p>
-        if (!d.can_register) return <p className="text-sm text-muted-foreground">目前無法申請，請聯絡助教。</p>
+        if (!d.can_register) return <p className="text-sm text-muted-foreground">目前無法申請，請聯絡網管。</p>
         return (
           <div className="grid gap-4">
             {r?.status === 'rejected' && (
@@ -317,14 +317,14 @@ export default function ApplyPage() {
         title="申請"
         info={
           member
-            ? '填寫需求，助教會依需求與各主機目前的負載挑選主機並開通；帳號名稱與 SSH 金鑰沿用現有的。'
-            : `以 ${a.oauthName} 身分申請實驗室帳號：填寫需求即可，不需要選主機，助教會建立帳號並指派主機。`
+            ? '填寫需求，網管會依需求與各主機目前的負載挑選主機並開通；帳號名稱與 SSH 金鑰沿用現有的。'
+            : `以 ${a.oauthName} 身分申請實驗室帳號：填寫需求即可，不需要選主機，網管會建立帳號並指派主機。`
         }
       />
       {member ? (
         <MemberApply />
       ) : a.user ? (
-        <p className="max-w-3xl rounded-lg border bg-muted/40 px-4 py-3 text-sm">你的實驗室帳號目前已停用或到期，如需恢復請聯絡助教。</p>
+        <p className="max-w-3xl rounded-lg border bg-muted/40 px-4 py-3 text-sm">你的實驗室帳號目前已停用或到期，如需恢復請聯絡網管。</p>
       ) : (
         <RegisterFlow />
       )}
