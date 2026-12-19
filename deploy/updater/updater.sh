@@ -135,6 +135,10 @@ wait_healthy() {
 }
 versions() { while read -r s _ _ n; do printf '%s %s、' "$s" "$(ver "$n")"; done <"$plan" | sed 's/、$//'; }
 
+# 容器被替換時，Docker 可能移除已經沒有標籤的舊映像。先保留它，直到健康檢查通過。
+rollback_ref() { printf '%s:rollback-%s' "${1%:*}" "$PROJECT"; }
+while read -r _ r o _; do docker tag "$o" "$(rollback_ref "$r")"; done <"$plan"
+
 log "更新：$(versions)"
 # shellcheck disable=SC2086
 dc up -d --no-deps --pull never $changed
@@ -158,7 +162,7 @@ if wait_healthy; then
   msg="更新完成：$(versions)"
   [ -z "$migrated" ] || msg="$msg。DB 已遷移，遷移前的備份在 portal_data 的 /data/backup/pre-migrate-*.db"
   notify "$msg"
-  while read -r _ _ o _; do docker image rm "$o" >/dev/null 2>&1 || true; done <"$plan" # 換下來的舊 image
+  while read -r _ r _ _; do docker image rm "$(rollback_ref "$r")" >/dev/null 2>&1 || true; done <"$plan"
   exit 0
 fi
 
@@ -173,7 +177,10 @@ if [ -n "$migrated" ]; then
   exit 1
 fi
 
-while read -r _ r o _; do docker tag "$o" "$r"; done <"$plan"
+while read -r _ r o _; do
+  docker tag "$o" "$r"
+  docker image rm "$(rollback_ref "$r")" >/dev/null 2>&1 || true
+done <"$plan"
 # shellcheck disable=SC2086
 dc up -d --no-deps --pull never $changed
 if wait_healthy; then
