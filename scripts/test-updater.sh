@@ -21,7 +21,7 @@ cleanup() {
   else
     dc --profile autoupdate down -v --remove-orphans >/dev/null 2>&1 || true
     docker rm -f "$REG" >/dev/null 2>&1 || true
-    docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$PREFIX-" | xargs docker rmi -f >/dev/null 2>&1 || true
+    docker images --format '{{.Repository}}:{{.Tag}}' | grep -e "^$PREFIX-" -e "^${PUBLISH:-unset}-" | xargs docker rmi -f >/dev/null 2>&1 || true
     rm -rf "$WORK"
   fi
   [ "$status" = 0 ] && echo "全部通過" || echo "失敗（exit $status）" >&2
@@ -37,10 +37,12 @@ docker rm -f "$REG" >/dev/null 2>&1 || true
 docker run -d --name "$REG" -p 127.0.0.1::5000 registry:2.8.3 >/dev/null
 PORT=$(docker port "$REG" 5000/tcp | head -n 1 | sed 's/.*://')
 PREFIX=localhost:$PORT/labdeck
+# 同一個 registry 使用不同的本機映像名稱，發布時不會覆蓋部署端仍在使用的標籤。
+PUBLISH=127.0.0.1:$PORT/labdeck
 
 # 假 image：web 以 busybox httpd 在 3000 提供 /api/session；OK=0 時沒有這個檔（404）；MIGRATE=1 時印出遷移 DB 的訊息
 push_web() { # 版本 OK MIGRATE
-  docker build -q -t "$PREFIX-web:main" --build-arg V="$1" --build-arg OK="$2" --build-arg MIGRATE="$3" - >/dev/null <<'EOF'
+  docker build -q -t "$PUBLISH-web:main" --build-arg V="$1" --build-arg OK="$2" --build-arg MIGRATE="$3" - >/dev/null <<'EOF'
 FROM busybox:1.37.0
 ARG V OK MIGRATE
 ENV MIGRATE=$MIGRATE
@@ -49,16 +51,16 @@ RUN mkdir -p /www/api && if [ "$OK" = 1 ]; then echo "v$V" >/www/api/session; fi
 # the migration message comes a few seconds after start, like a real migration: catches an updater that looks too early
 CMD ["sh", "-c", "[ \"$MIGRATE\" != 1 ] || (sleep 5; echo 'backed up the DB to /data/backup/pre-migrate-x.db before migrating it') & exec httpd -f -p 3000 -h /www"]
 EOF
-  docker push -q "$PREFIX-web:main" >/dev/null
+  docker push -q "$PUBLISH-web:main" >/dev/null
 }
 push_runner() {
-  docker build -q -t "$PREFIX-runner:main" --build-arg V="$1" - >/dev/null <<'EOF'
+  docker build -q -t "$PUBLISH-runner:main" --build-arg V="$1" - >/dev/null <<'EOF'
 FROM busybox:1.37.0
 ARG V
 LABEL org.opencontainers.image.version=main org.opencontainers.image.revision=rev${V}aaaaaaaa
 CMD ["sleep", "infinity"]
 EOF
-  docker push -q "$PREFIX-runner:main" >/dev/null
+  docker push -q "$PUBLISH-runner:main" >/dev/null
 }
 
 # --- 部署目錄（同正式環境：compose.yaml、deploy/、.env、secrets/）---

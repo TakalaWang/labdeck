@@ -16,7 +16,7 @@ COPY --from=agent src ./src
 RUN cargo build --release --locked --target x86_64-unknown-linux-musl
 
 # --- runner dependencies (nodemailer; @labdeck/core is a workspace link) -----------------------------------------
-FROM node:24-slim AS deps
+FROM node:24.24.0-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/

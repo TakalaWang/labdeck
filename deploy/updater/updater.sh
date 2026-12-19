@@ -79,6 +79,12 @@ for s in $running; do
 done
 [ -n "$svcs" ] || { log "沒有要更新的服務（正在跑的服務都不是 ${IMAGES}*）"; exit 0; }
 
+# 拉取新版前先保留執行中的映像，避免浮動標籤移動後 Docker 回收舊版。
+rollback_ref() { printf '%s:rollback-%s' "${1%:*}" "$PROJECT"; }
+for s in $svcs; do
+  ref=$(dc config --images "$s")
+  docker tag "$(docker inspect -f '{{.Image}}' "$(cid "$s")")" "$(rollback_ref "$ref")"
+done
 # shellcheck disable=SC2086
 dc pull -q --ignore-pull-failures $svcs
 
@@ -158,7 +164,7 @@ if wait_healthy; then
   msg="更新完成：$(versions)"
   [ -z "$migrated" ] || msg="$msg。DB 已遷移，遷移前的備份在 portal_data 的 /data/backup/pre-migrate-*.db"
   notify "$msg"
-  while read -r _ _ o _; do docker image rm "$o" >/dev/null 2>&1 || true; done <"$plan" # 換下來的舊 image
+  while read -r _ r _ _; do docker image rm "$(rollback_ref "$r")" >/dev/null 2>&1 || true; done <"$plan"
   exit 0
 fi
 
@@ -173,7 +179,10 @@ if [ -n "$migrated" ]; then
   exit 1
 fi
 
-while read -r _ r o _; do docker tag "$o" "$r"; done <"$plan"
+while read -r _ r o _; do
+  docker tag "$o" "$r"
+  docker image rm "$(rollback_ref "$r")" >/dev/null 2>&1 || true
+done <"$plan"
 # shellcheck disable=SC2086
 dc up -d --no-deps --pull never $changed
 if wait_healthy; then
