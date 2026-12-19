@@ -79,6 +79,12 @@ for s in $running; do
 done
 [ -n "$svcs" ] || { log "沒有要更新的服務（正在跑的服務都不是 ${IMAGES}*）"; exit 0; }
 
+# 拉取新版前先保留執行中的映像，避免浮動標籤移動後 Docker 回收舊版。
+rollback_ref() { printf '%s:rollback-%s' "${1%:*}" "$PROJECT"; }
+for s in $svcs; do
+  ref=$(dc config --images "$s")
+  docker tag "$(docker inspect -f '{{.Image}}' "$(cid "$s")")" "$(rollback_ref "$ref")"
+done
 # shellcheck disable=SC2086
 dc pull -q --ignore-pull-failures $svcs
 
@@ -134,10 +140,6 @@ wait_healthy() {
   return 1
 }
 versions() { while read -r s _ _ n; do printf '%s %s、' "$s" "$(ver "$n")"; done <"$plan" | sed 's/、$//'; }
-
-# 容器被替換時，Docker 可能移除已經沒有標籤的舊映像。先保留它，直到健康檢查通過。
-rollback_ref() { printf '%s:rollback-%s' "${1%:*}" "$PROJECT"; }
-while read -r _ r o _; do docker tag "$o" "$(rollback_ref "$r")"; done <"$plan"
 
 log "更新：$(versions)"
 # shellcheck disable=SC2086
