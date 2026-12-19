@@ -2,7 +2,7 @@
 # Node 24 (npm workspaces: typecheck, lint, vitest, next dev/build), Rust 1.91.0 with rustfmt and clippy
 # (crates/agent; same version as crates/agent/rust-toolchain.toml), ssh-keygen (vitest).
 # Used by compose.dev.yaml (toolbox, the Next.js dev server) and CI; the source is bind-mounted at /src.
-FROM node:24-bookworm-slim AS node
+FROM node:24.24.0-bookworm-slim AS node
 
 FROM rust:1.91.0-slim-bookworm
 RUN rustup component add rustfmt clippy \

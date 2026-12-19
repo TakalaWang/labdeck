@@ -1,7 +1,7 @@
 # labdeck-web: the Next.js server (UI + JSON API, apps/web) as a standalone Node server.
 # Build context: the repo root (compose: context ., dockerfile apps/web/Dockerfile) — it needs packages/core.
 # Holds no SSH key and no vault: those are only in the runner image/container.
-FROM node:24-slim AS build
+FROM node:24.24.0-slim AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -14,7 +14,7 @@ COPY packages/core packages/core
 COPY apps/web apps/web
 RUN npm run -w @labdeck/web build
 
-FROM node:24-slim
+FROM node:24.24.0-slim
 # ssh-keygen: fingerprints and type checks of the SSH keys members paste (POST /api/me/keys)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client tzdata \
